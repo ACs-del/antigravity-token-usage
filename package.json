@@ -1,0 +1,21 @@
+{
+  "name": "antigravity-token-usage",
+  "version": "1.1.0",
+  "description": "Local-first Codex-style Token Usage profile & activity heatmap plugin (MCP App) for Google Antigravity.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ACs-del/antigravity-token-usage.git"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node scripts/verify-mcp.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "esbuild": "^0.25.0",
+    "zod": "^3.25.0"
+  }
+}

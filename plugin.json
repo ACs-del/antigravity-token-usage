@@ -1,0 +1,28 @@
+{
+  "name": "antigravity-token-usage",
+  "displayName": "Token 用量",
+  "version": "1.1.0",
+  "description": "Local-first, Codex-style Token Usage profile & activity heatmap plugin (MCP App) for Google Antigravity — KPIs, 53-week dot matrix, live quota sync, model breakdown, search, and PNG share cards.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开我的 Token 用量主页",
+    "查看我最近的 Antigravity Token 消耗与每日热力图",
+    "按模型统计我的 Token 使用量与缓存命中率"
+  ],
+  "author": {
+    "name": "ACs-del",
+    "url": "https://github.com/ACs-del"
+  },
+  "homepage": "https://github.com/ACs-del/antigravity-token-usage",
+  "repository": "https://github.com/ACs-del/antigravity-token-usage",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "mcp-app",
+    "token-usage",
+    "heatmap",
+    "quota",
+    "analytics",
+    "codex"
+  ]
+}

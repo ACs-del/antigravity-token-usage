@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Zero-subshell path resolution
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+SERVER_JS="${SCRIPT_DIR}/../dist/server.cjs"
+
+# Fast-path standard system Node binaries
+for candidate in /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do
+  if [ -x "$candidate" ]; then
+    exec "$candidate" "$SERVER_JS" "$@"
+  fi
+done
+
+if command -v node >/dev/null 2>&1; then
+  exec "$(command -v node)" "$SERVER_JS" "$@"
+fi
+
+# Fallback for GUI launches where PATH omits nvm / fnm / volta shims
+if [ -n "${HOME:-}" ]; then
+  for candidate in "${HOME}/.volta/bin/node" "${HOME}/.local/share/fnm/aliases/default/bin/node"; do
+    if [ -x "$candidate" ]; then
+      exec "$candidate" "$SERVER_JS" "$@"
+    fi
+  done
+  if [ -d "${HOME}/.nvm/versions/node" ]; then
+    nvm_node="$(ls -d "${HOME}"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [ -n "$nvm_node" ] && [ -x "$nvm_node" ]; then
+      exec "$nvm_node" "$SERVER_JS" "$@"
+    fi
+  fi
+fi
+
+echo "[antigravity-token-usage] Error: node binary not found in PATH, Homebrew, Volta, fnm, or nvm" >&2
+exit 127

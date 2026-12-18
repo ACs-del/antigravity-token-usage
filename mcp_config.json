@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "dashboard": {
+      "command": "/bin/bash",
+      "args": [
+        "${PLUGIN_ROOT}/bin/codex-usage-server",
+        "--data_dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

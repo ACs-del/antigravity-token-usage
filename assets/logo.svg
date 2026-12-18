@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <rect x="14" y="14" width="100" height="100" rx="24" fill="#111827"/>
+  <rect x="15" y="15" width="98" height="98" rx="23" stroke="#334155" stroke-width="2"/>
+  <!-- Top avatar accent -->
+  <circle cx="64" cy="40" r="14" fill="#EAB81A"/>
+  <path d="M58.5 40c0-3.1 2.4-5.5 5.5-5.5 1.8 0 3.3.8 4.3 2.1" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="66.5" cy="42.5" r="2.2" fill="#FFFFFF"/>
+  <!-- Codex-style blue circular dot heatmap (6x3) -->
+  <circle cx="34" cy="68" r="4.5" fill="#2A3342"/>
+  <circle cx="46" cy="68" r="4.5" fill="#B9E2FA"/>
+  <circle cx="58" cy="68" r="4.5" fill="#69C0F7"/>
+  <circle cx="70" cy="68" r="4.5" fill="#2A3342"/>
+  <circle cx="82" cy="68" r="4.5" fill="#1D88E5"/>
+  <circle cx="94" cy="68" r="4.5" fill="#0B5394"/>
+
+  <circle cx="34" cy="80" r="4.5" fill="#B9E2FA"/>
+  <circle cx="46" cy="80" r="4.5" fill="#69C0F7"/>
+  <circle cx="58" cy="80" r="4.5" fill="#1D88E5"/>
+  <circle cx="70" cy="80" r="4.5" fill="#69C0F7"/>
+  <circle cx="82" cy="80" r="4.5" fill="#0B5394"/>
+  <circle cx="94" cy="80" r="4.5" fill="#1D88E5"/>
+
+  <circle cx="34" cy="92" r="4.5" fill="#2A3342"/>
+  <circle cx="46" cy="92" r="4.5" fill="#B9E2FA"/>
+  <circle cx="58" cy="92" r="4.5" fill="#2A3342"/>
+  <circle cx="70" cy="92" r="4.5" fill="#B9E2FA"/>
+  <circle cx="82" cy="92" r="4.5" fill="#1D88E5"/>
+  <circle cx="94" cy="92" r="4.5" fill="#6CC8FF"/>
+</svg>
