@@ -53,7 +53,7 @@ try {
 
   const call1 = await client.callTool({
     name: "app_get_stats",
-    arguments: { revalidate: true, theme: "dark", timeZone: "UTC" },
+    arguments: { revalidate: true, theme: "dark", timeZone: "UTC", lang: "en" },
   });
   const sc = call1.structuredContent;
   assert.ok(sc?.kpis && typeof sc.kpis.totalTokens === "number", "Must return structuredContent.kpis");
@@ -70,7 +70,16 @@ try {
   const item = resRead.contents[0];
   assert.equal(item.mimeType, "text/html;profile=mcp-app");
   assert.ok(item.text.includes('data-theme="dark"'));
+  assert.ok(item.text.includes('<html lang="en"'), "Default HTML lang must be English");
+  assert.ok(item.text.includes('window.__INITIAL_LANG__="en"'));
   assert.ok(!/<script[^>]+src=/i.test(item.text) && !/<link[^>]+href=/i.test(item.text));
+
+  // Verify language preference persistence (zh-CN -> en)
+  await client.callTool({ name: "app_get_stats", arguments: { lang: "zh-CN", revalidate: false } });
+  const resZh = await client.readResource({ uri: "ui://antigravity-token-usage/app.html" });
+  assert.ok(resZh.contents[0].text.includes('window.__INITIAL_LANG__="zh-CN"'), "Selected language must persist in resources/read");
+  assert.ok(resZh.contents[0].text.includes('<html lang="zh-CN"'));
+  await client.callTool({ name: "app_get_stats", arguments: { lang: "en", revalidate: false } });
 
   const tinyPng =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";

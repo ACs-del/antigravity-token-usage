@@ -80,16 +80,18 @@ function safeInlineJson(obj) {
 function renderHtmlWithSnapshot(dataDir) {
   let html = readTemplateCached();
   const prefs = getUiPrefs(dataDir);
-  if (prefs.theme === "dark" || prefs.theme === "light") {
-    html = html.replace(
-      '<html lang="zh-CN">',
-      () => `<html lang="zh-CN" data-theme="${prefs.theme}">`
-    );
-  }
+  const lang = prefs.lang || "en";
+  html = html.replace(
+    '<html lang="en">',
+    () =>
+      prefs.theme === "dark" || prefs.theme === "light"
+        ? `<html lang="${lang}" data-theme="${prefs.theme}">`
+        : `<html lang="${lang}">`
+  );
   const snap = getSnapshotFast(dataDir);
   const initialScript = snap?.data
-    ? `window.__INITIAL_DATA__=${safeInlineJson(snap.data)};`
-    : "window.__INITIAL_DATA__=null;";
+    ? `window.__INITIAL_LANG__=${safeInlineJson(lang)};window.__INITIAL_DATA__=${safeInlineJson(snap.data)};`
+    : `window.__INITIAL_LANG__=${safeInlineJson(lang)};window.__INITIAL_DATA__=null;`;
   html = html.replace("/*__INITIAL_DATA_SCRIPT__*/", () => initialScript);
 
   // Trigger non-blocking background refresh only if snapshot is missing or >30s old
@@ -102,16 +104,23 @@ function renderHtmlWithSnapshot(dataDir) {
 function buildTextSummary(data) {
   const { kpis, meta, models } = data;
   const topModel = models[0];
+  const fmtEn = (n) => {
+    const v = Number(n) || 0;
+    if (v >= 1e9) return `${(v / 1e9).toFixed(2).replace(/\.?0+$/, "")}B`;
+    if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
+    if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, "")}K`;
+    return v.toLocaleString("en-US");
+  };
   const lines = [
-    `Antigravity Token 用量概览（${meta.year}，时区 ${meta.timeZone}）：`,
-    `- 累计 Token 数：${kpis.totalTokensFormatted}（精确 ${kpis.totalTokens.toLocaleString("zh-CN")}；输入 ${formatZhTokens(kpis.totalInputTokens)} / 缓存命中 ${formatZhTokens(kpis.totalCacheReadTokens)} / 输出 ${formatZhTokens(kpis.totalOutputTokens)}）`,
-    `- 单日 Token 峰值：${kpis.peakDayTokensFormatted}${kpis.peakDayDate ? `（${kpis.peakDayDate}）` : ""}`,
-    `- 最长任务用时：${kpis.longestTaskFormatted}${kpis.longestTaskTitle ? `（${kpis.longestTaskTitle}）` : ""}`,
-    `- 最长连续天数：${kpis.longestStreakDays} 天｜当前连续天数：${kpis.currentStreakDays} 天`,
-    `- 统计范围：${kpis.totalConversations} 个会话，${kpis.totalCalls.toLocaleString("zh-CN")} 次模型调用，活跃 ${kpis.activeDaysCount} 天`,
+    `Antigravity Token Usage Summary (${meta.year}, ${meta.timeZone}):`,
+    `- Total Tokens: ${fmtEn(kpis.totalTokens)} (${kpis.totalTokens.toLocaleString("en-US")}; In ${fmtEn(kpis.totalInputTokens)} / Cache Read ${fmtEn(kpis.totalCacheReadTokens)} / Out ${fmtEn(kpis.totalOutputTokens)})`,
+    `- Peak Day: ${fmtEn(kpis.peakDayTokens)}${kpis.peakDayDate ? ` (${kpis.peakDayDate})` : ""}`,
+    `- Longest Task: ${Math.floor((kpis.longestTaskSec || 0) / 3600)}h ${Math.floor(((kpis.longestTaskSec || 0) % 3600) / 60)}m${kpis.longestTaskTitle ? ` (${kpis.longestTaskTitle})` : ""}`,
+    `- Streaks: Longest ${kpis.longestStreakDays} days | Current ${kpis.currentStreakDays} days`,
+    `- Scope: ${kpis.totalConversations} conversations, ${kpis.totalCalls.toLocaleString("en-US")} calls, ${kpis.activeDaysCount} active days`,
   ];
   if (topModel) {
-    lines.push(`- 主力模型：${topModel.name}（${topModel.tokensFormatted}，占比 ${topModel.sharePct}%）`);
+    lines.push(`- Top Model: ${topModel.name} (${fmtEn(topModel.tokens)}, ${topModel.sharePct}%)`);
   }
   return lines.join("\n");
 }
@@ -121,7 +130,7 @@ const dataDir = parseDataDir(process.argv.slice(2));
 const server = new Server(
   {
     name: "antigravity-token-usage",
-    version: "1.1.0",
+    version: "1.2.0",
   },
   {
     capabilities: {
@@ -212,6 +221,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             year: { type: "number" },
             timeZone: { type: "string" },
             theme: { type: "string", enum: ["light", "dark"] },
+            lang: { type: "string", enum: ["en", "zh-CN", "zh-TW", "ja", "ko", "es"] },
             metric: { type: "string", enum: ["total", "uncached", "output"] },
             forceRefresh: { type: "boolean" },
             revalidate: { type: "boolean" },
@@ -313,10 +323,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 
   if (name === "app_get_stats") {
-    if (args.theme || args.timeZone) {
+    if (args.theme || args.timeZone || args.lang) {
       saveUiPrefs(dataDir, {
         theme: args.theme === "dark" || args.theme === "light" ? args.theme : undefined,
         timeZone: typeof args.timeZone === "string" ? args.timeZone : undefined,
+        lang: typeof args.lang === "string" ? args.lang : undefined,
       });
     }
     const opts = {

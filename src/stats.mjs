@@ -248,11 +248,12 @@ export function getUiPrefs(dataDir) {
       memoryUiPrefs = {
         theme: disk.theme === "dark" || disk.theme === "light" ? disk.theme : "",
         timeZone: typeof disk.timeZone === "string" ? disk.timeZone : "",
+        lang: typeof disk.lang === "string" ? disk.lang : "",
       };
       return memoryUiPrefs;
     }
   }
-  memoryUiPrefs = { theme: "", timeZone: "" };
+  memoryUiPrefs = { theme: "", timeZone: "", lang: "" };
   return memoryUiPrefs;
 }
 
@@ -266,6 +267,10 @@ export function saveUiPrefs(dataDir, patch = {}) {
   }
   if (typeof patch.timeZone === "string" && patch.timeZone && patch.timeZone !== cur.timeZone) {
     next.timeZone = patch.timeZone;
+    changed = true;
+  }
+  if (typeof patch.lang === "string" && patch.lang && patch.lang !== cur.lang) {
+    next.lang = patch.lang;
     changed = true;
   }
   if (changed) {

@@ -12,6 +12,7 @@
 
 ## Features / 功能特性
 
+- **Multi-Language Selector (English Default)** — Defaults to **English**, with an instant custom dropdown switcher in the top bar for **English**, **简体中文**, **繁體中文**, **日本語**, **한국어**, and **Español** (no page reload; preference persists locally in `ui-prefs-v1.json`).
 - **Codex-Style Profile & 5-KPI Summary** — Total Tokens, Peak Day, Longest Active Task Duration (capped at 30-min idle gaps), Longest Streak, and Current Streak with exact input / cache-read / output breakdown tooltips.
 - **53-Week Circular Dot Heatmap** — Interactive **Daily** dot matrix (`1月`–`12月`), **Weekly** column bars, and **Cumulative** area curve, with metric switching (`Total w/ Cache` / `Uncached Input + Output` / `Output Only`).
 - **Live Account Quota Sync** — Asynchronously reads your signed-in Antigravity quota via `agy usage --json` (cached 15 min, non-blocking) and renders a compact single-row live bar (`Gemini` & `Claude/GPT` 5h / weekly remaining `%` with reset countdown tooltips).

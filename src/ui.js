@@ -1,3 +1,17 @@
+import {
+  DEFAULT_LANG,
+  LANGS,
+  formatDuration,
+  formatExact,
+  formatFullDate,
+  formatMonth,
+  formatTokens,
+  localizeCandidateLabel,
+  localizeModelName,
+  normalizeLang,
+  t,
+} from "./i18n.js";
+
 const AVATAR_PRESETS = [
   "#EAB81A",
   "#1D88E5",
@@ -8,18 +22,17 @@ const AVATAR_PRESETS = [
   "#334155",
 ];
 
-const METRIC_LABELS = {
-  total: "全部 Token（含缓存）",
-  uncached: "新增输入 + 输出",
-  output: "仅输出 Token",
-};
-
 const METRIC_ORDER = ["total", "uncached", "output"];
+
+const initialLang = normalizeLang(window.__INITIAL_LANG__ || DEFAULT_LANG);
+document.documentElement.lang = initialLang;
 
 const state = {
   data: null,
   quota: null,
   quotaFetched: false,
+  lang: initialLang,
+  langMenuOpen: false,
   tab: "daily", // "daily" | "weekly" | "cumulative"
   detailsOpen: true,
   loading: false,
@@ -47,8 +60,53 @@ const $root = document.getElementById("app");
 const $tooltip = document.getElementById("tooltip");
 const $modalRoot = document.getElementById("modal-root");
 const $toast = document.getElementById("toast");
+const $topProgress = document.getElementById("top-progress");
+const $topProgressFill = document.getElementById("top-progress-fill");
 
 let toastTimer = null;
+let progressHideTimer = null;
+
+function tr(key, vars) {
+  return t(state.lang, key, vars);
+}
+
+function fmtTok(n) {
+  return formatTokens(n, state.lang);
+}
+
+function fmtNum(n) {
+  return formatExact(n, state.lang);
+}
+
+function fmtDur(sec) {
+  return formatDuration(sec, state.lang);
+}
+
+function fmtDate(ymd) {
+  return formatFullDate(ymd, state.lang);
+}
+
+function metricLabel(metric) {
+  if (metric === "uncached") return tr("metricUncached");
+  if (metric === "output") return tr("metricOutput");
+  return tr("metricTotal");
+}
+
+function setProgressLoading(active) {
+  if (!$topProgress || !$topProgressFill) return;
+  clearTimeout(progressHideTimer);
+  if (active) {
+    $topProgress.classList.add("active", "auto");
+    $topProgressFill.style.width = "";
+  } else {
+    $topProgress.classList.remove("auto");
+    $topProgressFill.style.width = "100%";
+    progressHideTimer = setTimeout(() => {
+      $topProgress.classList.remove("active");
+      $topProgressFill.style.width = "0%";
+    }, 240);
+  }
+}
 
 function showToast(msg) {
   $toast.textContent = msg;
@@ -66,23 +124,6 @@ function esc(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-function fmtZh(n) {
-  const num = Number(n) || 0;
-  if (num >= 1e8) return `${(num / 1e8).toFixed(1).replace(/\.0$/, "")}亿`;
-  if (num >= 1e4) return `${(num / 1e4).toFixed(1).replace(/\.0$/, "")}万`;
-  return num.toLocaleString("zh-CN");
-}
-
-function fmtExact(n) {
-  return (Number(n) || 0).toLocaleString("zh-CN");
-}
-
-function fmtDateZh(ymd) {
-  if (!ymd || ymd.length < 10) return ymd || "";
-  const [y, m, d] = ymd.split("-");
-  return `${y}年${Number(m)}月${Number(d)}日`;
 }
 
 function showTooltip(event, title, lines) {
@@ -114,58 +155,6 @@ function hideTooltip() {
   $tooltip.classList.remove("visible");
 }
 
-function dataFingerprint(d) {
-  if (!d || !d.kpis) return "";
-  const p = d.profile || {};
-  const q = d.quota || {};
-  return [
-    d.meta?.year,
-    d.meta?.metric,
-    d.meta?.timeZone,
-    d.kpis.totalTokens,
-    d.kpis.totalCalls,
-    d.kpis.totalConversations,
-    p.displayName,
-    p.handle,
-    p.initials,
-    p.avatarColor,
-    p.avatarDataUrl ? p.avatarDataUrl.length : 0,
-    p.isPrivate,
-    (p.showcase || []).length,
-    q.available ? q.fetchedAt || "1" : "0",
-  ].join("|");
-}
-
-function fmtDurationZh(sec) {
-  const total = Math.max(0, Math.round(Number(sec) || 0));
-  const hours = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hours > 0) return `${hours} 小时 ${mins} 分`;
-  if (mins > 0) return `${mins} 分 ${secs} 秒`;
-  return `${secs} 秒`;
-}
-
-const $topProgress = document.getElementById("top-progress");
-const $topProgressFill = document.getElementById("top-progress-fill");
-let progressHideTimer = null;
-
-function setProgressLoading(active) {
-  if (!$topProgress || !$topProgressFill) return;
-  clearTimeout(progressHideTimer);
-  if (active) {
-    $topProgress.classList.add("active", "auto");
-    $topProgressFill.style.width = "";
-  } else {
-    $topProgress.classList.remove("auto");
-    $topProgressFill.style.width = "100%";
-    progressHideTimer = setTimeout(() => {
-      $topProgress.classList.remove("active");
-      $topProgressFill.style.width = "0%";
-    }, 240);
-  }
-}
-
 function normalizeConv(c) {
   if (!c) return c;
   if (c.title !== undefined) return c;
@@ -174,7 +163,6 @@ function normalizeConv(c) {
     title: c.t || "",
     date: c.d || "",
     durationSec: c.s || 0,
-    durationFormatted: fmtDurationZh(c.s || 0),
     tokens: c.k || 0,
     calls: c.c || 0,
     primaryModelName: c.m || "",
@@ -222,6 +210,28 @@ function normalizeDashboardData(raw) {
   };
 }
 
+function dataFingerprint(d) {
+  if (!d || !d.kpis) return "";
+  const p = d.profile || {};
+  const q = d.quota || {};
+  return [
+    d.meta?.year,
+    d.meta?.metric,
+    d.meta?.timeZone,
+    d.kpis.totalTokens,
+    d.kpis.totalCalls,
+    d.kpis.totalConversations,
+    p.displayName,
+    p.handle,
+    p.initials,
+    p.avatarColor,
+    p.avatarDataUrl ? p.avatarDataUrl.length : 0,
+    p.isPrivate,
+    (p.showcase || []).length,
+    q.available ? q.fetchedAt || "1" : "0",
+  ].join("|");
+}
+
 function receiveData(rawData, { forceRender = false } = {}) {
   if (!rawData || !rawData.kpis) return;
   const nextData = normalizeDashboardData(rawData);
@@ -238,6 +248,36 @@ function receiveData(rawData, { forceRender = false } = {}) {
   if (!hadData || forceRender || prevFp !== nextFp) {
     render();
   }
+}
+
+async function persistLang(nextLang) {
+  try {
+    const bridge = await getBridge();
+    await bridge.callServerTool({
+      name: "app_get_stats",
+      arguments: {
+        lang: nextLang,
+        revalidate: false,
+      },
+    });
+  } catch {
+    // non-fatal preference save
+  }
+}
+
+function setLanguage(code) {
+  const next = normalizeLang(code);
+  state.langMenuOpen = false;
+  if (next === state.lang) {
+    render();
+    return;
+  }
+  state.lang = next;
+  document.documentElement.lang = next;
+  document.title = tr("pageTitle");
+  hideTooltip();
+  render();
+  void persistLang(next);
 }
 
 async function fetchLiveQuota(forceRefresh = false) {
@@ -271,6 +311,7 @@ async function fetchStats({
   silent = false,
   timeZone,
   theme,
+  lang,
 } = {}) {
   if (!silent) {
     state.loading = true;
@@ -286,6 +327,7 @@ async function fetchStats({
         metric: metric ?? state.data?.meta?.metric ?? "total",
         timeZone: timeZone ?? (state.hostTimeZone || state.data?.meta?.timeZone),
         theme: theme ?? (state.currentTheme === "dark" || state.currentTheme === "light" ? state.currentTheme : undefined),
+        lang: lang ?? state.lang,
         forceRefresh,
         revalidate,
       },
@@ -294,13 +336,13 @@ async function fetchStats({
       receiveData(res.structuredContent, { forceRender: !silent });
       if (forceRefresh) {
         fetchLiveQuota(true);
-        showToast(`已刷新（耗时 ${state.data.meta.scanMs}ms）`);
+        showToast(tr("refreshedToast", { ms: state.data.meta.scanMs }));
       } else if (!state.quotaFetched && !state.quota?.available) {
         fetchLiveQuota(false);
       }
     }
   } catch (err) {
-    if (!silent) showToast("刷新统计失败，请稍后重试");
+    if (!silent) showToast(tr("refreshFailToast"));
     console.error("[antigravity-token-usage] fetchStats error:", err);
   } finally {
     if (!silent) {
@@ -327,10 +369,10 @@ async function saveProfilePatch(patch) {
     if (res?.structuredContent?.profile && state.data) {
       state.data.profile = res.structuredContent.profile;
       render();
-      showToast("个人资料已保存");
+      showToast(tr("profileSavedToast"));
     }
   } catch (err) {
-    showToast("保存失败");
+    showToast(tr("profileSaveFailToast"));
     console.error("[antigravity-token-usage] updateProfile error:", err);
   }
 }
@@ -345,10 +387,10 @@ async function saveShowcaseList(showcase) {
     if (res?.structuredContent?.profile && state.data) {
       state.data.profile = res.structuredContent.profile;
       render();
-      showToast("精选作品已更新");
+      showToast(tr("showcaseUpdatedToast"));
     }
   } catch (err) {
-    showToast("保存作品失败");
+    showToast(tr("showcaseFailToast"));
     console.error("[antigravity-token-usage] saveShowcase error:", err);
   }
 }
@@ -366,7 +408,7 @@ async function openExternalUrl(url) {
   }
   try {
     await navigator.clipboard.writeText(url);
-    showToast("已复制链接到剪贴板");
+    showToast(tr("linkCopiedToast"));
   } catch {
     showToast(url);
   }
@@ -397,36 +439,36 @@ function renderShowcaseEmptySvg() {
   `;
 }
 
-function renderDailyActivity(activity) {
-  const { numWeeks, monthLabels, days } = activity;
-  const dotsHtml = days
-    .map((day, idx) => {
-      if (!day.inYear) {
-        return `<div class="heat-dot out-of-year"></div>`;
-      }
-      return `<div class="heat-dot" data-day-idx="${idx}" data-level="${day.level}"></div>`;
-    })
-    .join("");
-
-  const monthsHtml = monthLabels
+function renderMonthAxis(activity) {
+  const { numWeeks, monthLabels } = activity;
+  const html = (monthLabels || [])
     .map((m) => {
       const pct = ((m.weekIndex / numWeeks) * 100).toFixed(2);
-      return `<span class="month-tick" style="left:${pct}%">${esc(m.label)}</span>`;
+      return `<span class="month-tick" style="left:${pct}%">${esc(formatMonth(m.month, state.lang))}</span>`;
+    })
+    .join("");
+  return `<div class="month-axis">${html}</div>`;
+}
+
+function renderDailyActivity(activity) {
+  const { numWeeks, days } = activity;
+  const dotsHtml = days
+    .map((day, idx) => {
+      if (!day.inYear) return `<div class="heat-dot out-of-year"></div>`;
+      return `<div class="heat-dot" data-day-idx="${idx}" data-level="${day.level}"></div>`;
     })
     .join("");
 
   return `
     <div class="heatmap-wrap">
-      <div class="heatmap-grid" style="--weeks:${numWeeks}">
-        ${dotsHtml}
-      </div>
-      <div class="month-axis">${monthsHtml}</div>
+      <div class="heatmap-grid" style="--weeks:${numWeeks}">${dotsHtml}</div>
+      ${renderMonthAxis(activity)}
     </div>
   `;
 }
 
 function renderWeeklyActivity(activity) {
-  const { numWeeks, monthLabels, weeks } = activity;
+  const { numWeeks, weeks } = activity;
   const maxWeek = Math.max(1, ...weeks.map((w) => w.tokens));
   const barsHtml = weeks
     .map((w, idx) => {
@@ -439,23 +481,16 @@ function renderWeeklyActivity(activity) {
     })
     .join("");
 
-  const monthsHtml = monthLabels
-    .map((m) => {
-      const pct = ((m.weekIndex / numWeeks) * 100).toFixed(2);
-      return `<span class="month-tick" style="left:${pct}%">${esc(m.label)}</span>`;
-    })
-    .join("");
-
   return `
     <div class="chart-box">
       <div class="weekly-bars" style="--weeks:${numWeeks}">${barsHtml}</div>
-      <div class="month-axis">${monthsHtml}</div>
+      ${renderMonthAxis(activity)}
     </div>
   `;
 }
 
 function renderCumulativeActivity(activity) {
-  const { numWeeks, monthLabels, cumulative } = activity;
+  const { cumulative } = activity;
   const W = 720;
   const H = 114;
   const padTop = 10;
@@ -469,18 +504,10 @@ function renderCumulativeActivity(activity) {
 
   const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
   const areaPath = `${linePath} L${W},${H - padBottom} L0,${H - padBottom} Z`;
-
   const hitTargets = pts
     .map((p, idx) => {
       const sliceW = W / Math.max(1, pts.length);
       return `<rect x="${(p.x - sliceW / 2).toFixed(1)}" y="0" width="${sliceW.toFixed(1)}" height="${H}" fill="transparent" data-cum-idx="${idx}" style="cursor:pointer"/>`;
-    })
-    .join("");
-
-  const monthsHtml = monthLabels
-    .map((m) => {
-      const pct = ((m.weekIndex / numWeeks) * 100).toFixed(2);
-      return `<span class="month-tick" style="left:${pct}%">${esc(m.label)}</span>`;
     })
     .join("");
 
@@ -497,7 +524,7 @@ function renderCumulativeActivity(activity) {
         <path d="${linePath}" fill="none" stroke="var(--dot-3)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
         ${hitTargets}
       </svg>
-      <div class="month-axis">${monthsHtml}</div>
+      ${renderMonthAxis(activity)}
     </div>
   `;
 }
@@ -505,46 +532,48 @@ function renderCumulativeActivity(activity) {
 function renderSearchPopover() {
   if (!state.searchFocused || !state.data) return "";
   const q = state.searchQuery.trim().toLowerCase();
-  const models = (state.data.models || []).filter(
-    (m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)
-  );
+  const models = (state.data.models || []).filter((m) => {
+    const label = localizeModelName(m.id, m.name, state.lang).toLowerCase();
+    return !q || label.includes(q) || m.id.toLowerCase().includes(q);
+  });
   const convs = (state.data.searchConversations || []).filter(
     (c) =>
       !q ||
       c.title.toLowerCase().includes(q) ||
-      c.primaryModelName.toLowerCase().includes(q) ||
+      (c.primaryModelName || "").toLowerCase().includes(q) ||
       c.date.includes(q)
   );
 
   if (models.length === 0 && convs.length === 0) {
-    return `<div class="search-popover"><div class="search-empty">没有匹配 “${esc(state.searchQuery)}” 的会话或模型</div></div>`;
+    return `<div class="search-popover"><div class="search-empty">${esc(tr("searchNoMatch", { q: state.searchQuery }))}</div></div>`;
   }
 
   let html = `<div class="search-popover">`;
   if (models.length > 0) {
-    html += `<div class="search-group-label">模型 (${models.length})</div>`;
+    html += `<div class="search-group-label">${esc(tr("searchModels", { n: models.length }))}</div>`;
     for (const m of models.slice(0, 4)) {
+      const mName = localizeModelName(m.id, m.name, state.lang);
       html += `
         <button class="search-item" data-jump-details="1" type="button">
           <div class="search-item-main">
-            <div class="search-item-title">${esc(m.name)}</div>
-            <div class="search-item-sub">${fmtExact(m.calls)} 次调用 · 缓存命中 ${m.cacheHitPct}% · 占比 ${m.sharePct}%</div>
+            <div class="search-item-title">${esc(mName)}</div>
+            <div class="search-item-sub">${esc(tr("modelRowMeta", { calls: fmtNum(m.calls), cache: m.cacheHitPct }))} · ${m.sharePct}%</div>
           </div>
-          <div class="search-item-val">${esc(m.tokensFormatted)}</div>
+          <div class="search-item-val">${esc(fmtTok(m.tokens))}</div>
         </button>
       `;
     }
   }
   if (convs.length > 0) {
-    html += `<div class="search-group-label">会话 (${convs.length})</div>`;
+    html += `<div class="search-group-label">${esc(tr("searchConvs", { n: convs.length }))}</div>`;
     for (const c of convs.slice(0, 7)) {
       html += `
         <button class="search-item" data-jump-details="1" type="button">
           <div class="search-item-main">
             <div class="search-item-title">${esc(c.title)}</div>
-            <div class="search-item-sub">${esc(c.date)} · ${esc(c.durationFormatted)} · ${esc(c.primaryModelName)}</div>
+            <div class="search-item-sub">${esc(tr("convRowMeta", { date: c.date, dur: fmtDur(c.durationSec), calls: fmtNum(c.calls), model: c.primaryModelName }))}</div>
           </div>
-          <div class="search-item-val">${esc(fmtZh(c.tokens))}</div>
+          <div class="search-item-val">${esc(fmtTok(c.tokens))}</div>
         </button>
       `;
     }
@@ -553,18 +582,49 @@ function renderSearchPopover() {
   return html;
 }
 
+function renderLangSelector() {
+  const active = LANGS.find((l) => l.code === state.lang) || LANGS[0];
+  const menuHtml = state.langMenuOpen
+    ? `
+      <div class="lang-menu" role="menu" aria-label="${esc(tr("langMenuLabel"))}">
+        ${LANGS.map(
+          (l) => `
+          <button class="lang-option ${l.code === state.lang ? "active" : ""}" data-lang="${l.code}" type="button" role="menuitem">
+            <span>${esc(l.label)}</span>
+            <span>${l.code === state.lang ? "✓" : ""}</span>
+          </button>
+        `
+        ).join("")}
+      </div>
+    `
+    : "";
+
+  return `
+    <div class="lang-wrap" id="lang-wrap">
+      <button class="action-btn" id="btn-lang" type="button" title="${esc(tr("langMenuLabel"))}" aria-haspopup="menu" aria-expanded="${state.langMenuOpen}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+          <circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/>
+          <path d="M12 3a14 14 0 0 1 3.5 9 14 14 0 0 1-3.5 9 14 14 0 0 1-3.5-9 14 14 0 0 1 3.5-9z"/>
+        </svg>
+        <span class="btn-text">${esc(active.short)}</span>
+      </button>
+      ${menuHtml}
+    </div>
+  `;
+}
+
 function renderShowcaseSection(profile) {
   const items = profile.showcase || [];
   if (items.length === 0) {
     return `
       <div class="section">
         <div class="section-header">
-          <div class="section-title">精选作品</div>
+          <div class="section-title">${esc(tr("showcaseTitle"))}</div>
         </div>
         <div class="showcase-empty">
           ${renderShowcaseEmptySvg()}
-          <div class="showcase-empty-text">在你的个人资料中展示站点</div>
-          <button class="pill-btn" id="btn-create-site" type="button">创建站点</button>
+          <div class="showcase-empty-text">${esc(tr("showcaseEmpty"))}</div>
+          <button class="pill-btn" id="btn-create-site" type="button">${esc(tr("showcaseCreate"))}</button>
         </div>
       </div>
     `;
@@ -595,7 +655,7 @@ function renderShowcaseSection(profile) {
           ${item.description ? `<div class="showcase-card-desc">${esc(item.description)}</div>` : ""}
           <div class="showcase-card-foot">
             <span>${esc(host)} ↗</span>
-            <button class="showcase-remove" data-remove-site="${esc(item.id)}" type="button">移除</button>
+            <button class="showcase-remove" data-remove-site="${esc(item.id)}" type="button">${esc(tr("showcaseRemove"))}</button>
           </div>
         </div>
       `;
@@ -605,8 +665,8 @@ function renderShowcaseSection(profile) {
   return `
     <div class="section">
       <div class="section-header">
-        <div class="section-title">精选作品</div>
-        <button class="mini-pill" id="btn-create-site" type="button">+ 添加站点</button>
+        <div class="section-title">${esc(tr("showcaseTitle"))}</div>
+        <button class="mini-pill" id="btn-create-site" type="button">${esc(tr("showcaseAdd"))}</button>
       </div>
       <div class="showcase-grid">${cardsHtml}</div>
     </div>
@@ -619,12 +679,13 @@ function renderDetailsDrawer(data) {
     .slice(0, 10)
     .map((m) => {
       const widthPct = Math.max(2, Math.min(100, m.sharePct));
+      const mName = localizeModelName(m.id, m.name, state.lang);
       return `
         <div class="model-row">
           <div class="model-row-top">
-            <span class="model-name" title="${esc(m.id)}">${esc(m.name)}</span>
+            <span class="model-name" title="${esc(m.id)}">${esc(mName)}</span>
             <span class="model-nums">
-              <strong>${esc(m.tokensFormatted)}</strong> (${m.sharePct}%) · ${fmtExact(m.calls)} 次 · 缓存 ${m.cacheHitPct}%
+              <strong>${esc(fmtTok(m.tokens))}</strong> (${m.sharePct}%) · ${esc(tr("modelRowMeta", { calls: fmtNum(m.calls), cache: m.cacheHitPct }))}
             </span>
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:${widthPct}%"></div></div>
@@ -640,9 +701,9 @@ function renderDetailsDrawer(data) {
         <div class="conv-row">
           <div class="conv-main">
             <div class="conv-title">${esc(c.title)}</div>
-            <div class="conv-sub">${esc(c.date)} · 用时 ${esc(c.durationFormatted)} · ${fmtExact(c.calls)} 次调用 · ${esc(c.primaryModelName)}</div>
+            <div class="conv-sub">${esc(tr("convRowMeta", { date: c.date, dur: fmtDur(c.durationSec), calls: fmtNum(c.calls), model: c.primaryModelName }))}</div>
           </div>
-          <div class="conv-tok">${esc(fmtZh(c.tokens))}</div>
+          <div class="conv-tok">${esc(fmtTok(c.tokens))}</div>
         </div>
       `;
     })
@@ -652,17 +713,17 @@ function renderDetailsDrawer(data) {
     <div class="details-panel" id="details-panel">
       <div class="detail-card">
         <div class="detail-card-title">
-          <span>模型消耗分布</span>
-          <span class="details-meta">输入 ${esc(fmtZh(data.kpis.totalInputTokens))} · 缓存读取 ${esc(fmtZh(data.kpis.totalCacheReadTokens))} · 输出 ${esc(fmtZh(data.kpis.totalOutputTokens))}</span>
+          <span>${esc(tr("modelsTitle"))}</span>
+          <span class="details-meta">${esc(tr("modelsMeta", { inp: fmtTok(data.kpis.totalInputTokens), cache: fmtTok(data.kpis.totalCacheReadTokens), out: fmtTok(data.kpis.totalOutputTokens) }))}</span>
         </div>
-        <div class="model-list">${modelsHtml || '<div class="search-empty">暂无模型记录</div>'}</div>
+        <div class="model-list">${modelsHtml || `<div class="search-empty">${esc(tr("modelsEmpty"))}</div>`}</div>
       </div>
       <div class="detail-card">
         <div class="detail-card-title">
-          <span>高消耗会话 Top 10</span>
-          <span class="details-meta">共 ${fmtExact(data.kpis.totalConversations)} 个会话</span>
+          <span>${esc(tr("topConvsTitle"))}</span>
+          <span class="details-meta">${esc(tr("topConvsMeta", { n: fmtNum(data.kpis.totalConversations) }))}</span>
         </div>
-        <div class="conv-list">${convsHtml || '<div class="search-empty">暂无会话记录</div>'}</div>
+        <div class="conv-list">${convsHtml || `<div class="search-empty">${esc(tr("convsEmpty"))}</div>`}</div>
       </div>
     </div>
   `;
@@ -680,7 +741,7 @@ function renderQuotaStrip() {
         ? "Claude/GPT"
         : g.name;
     for (const b of g.buckets || []) {
-      const winLabel = b.window === "5h" ? "5h" : b.window === "weekly" ? "周" : b.window;
+      const winLabel = b.window === "5h" ? tr("quota5h") : b.window === "weekly" ? tr("quotaWeekly") : b.window;
       const pct = b.remainingPct;
       const isLow = pct <= 20;
       const idx = pills.length;
@@ -713,10 +774,10 @@ function renderQuotaStrip() {
     .join("");
 
   return `
-    <div class="quota-strip" aria-label="当前登录账号实时配额">
+    <div class="quota-strip" aria-label="${esc(tr("ariaQuota"))}">
       <div class="quota-label">
         <span class="quota-dot-live"></span>
-        <span>实时配额</span>
+        <span>${esc(tr("quotaLabel"))}</span>
       </div>
       <div class="quota-items">${itemsHtml}</div>
     </div>
@@ -746,7 +807,7 @@ function render() {
         : renderDailyActivity(activity);
 
   const yearOptions = (meta.availableYears || [meta.year])
-    .map((y) => `<option value="${y}" ${y === meta.year ? "selected" : ""}>${y} 年</option>`)
+    .map((y) => `<option value="${y}" ${y === meta.year ? "selected" : ""}>${esc(tr("yearLabel", { y }))}</option>`)
     .join("");
 
   $root.innerHTML = `
@@ -759,7 +820,7 @@ function render() {
           id="search-input"
           class="search-input"
           type="text"
-          placeholder="搜索会话或模型"
+          placeholder="${esc(tr("searchPlaceholder"))}"
           value="${esc(state.searchQuery)}"
           autocomplete="off"
         />
@@ -767,63 +828,64 @@ function render() {
       </div>
 
       <div class="topbar-actions">
-        <button class="action-btn ${state.loading ? "spinning" : ""}" id="btn-refresh" type="button" title="重新扫描本地会话日志">
+        ${renderLangSelector()}
+        <button class="action-btn ${state.loading ? "spinning" : ""}" id="btn-refresh" type="button" title="${esc(tr("refreshTitle"))}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
           </svg>
-          <span class="btn-text">刷新</span>
+          <span class="btn-text">${esc(tr("refresh"))}</span>
         </button>
         <button class="action-btn" id="btn-edit-profile" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
             <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>
           </svg>
-          <span class="btn-text">编辑</span>
+          <span class="btn-text">${esc(tr("edit"))}</span>
         </button>
-        <button class="action-btn muted-btn" id="btn-privacy" type="button" title="所有统计数据仅在本机解析，不上传云端">
+        <button class="action-btn muted-btn" id="btn-privacy" type="button" title="${esc(tr("privacyTitle"))}">
           ${
             profile.isPrivate
-              ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span class="btn-text">私有</span>`
-              : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="btn-text">公开</span>`
+              ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span class="btn-text">${esc(tr("private"))}</span>`
+              : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="btn-text">${esc(tr("public"))}</span>`
           }
         </button>
         <button class="action-btn" id="btn-share" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
             <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>
           </svg>
-          <span class="btn-text">分享</span>
+          <span class="btn-text">${esc(tr("share"))}</span>
         </button>
       </div>
     </header>
 
     <main class="page-shell">
       <section class="hero">
-        <div class="avatar-circle ${!profile.avatarDataUrl && isCjkInitials(profile.initials) ? "avatar-cjk" : ""}" id="hero-avatar" style="background:${esc(profile.avatarColor)}" title="点击编辑昵称或上传头像">
+        <div class="avatar-circle ${!profile.avatarDataUrl && isCjkInitials(profile.initials) ? "avatar-cjk" : ""}" id="hero-avatar" style="background:${esc(profile.avatarColor)}" title="${esc(tr("editModalTitle"))}">
           ${renderAvatarContent(profile)}
         </div>
         <h1 class="hero-name">${esc(profile.displayName)}</h1>
         <div class="hero-handle">${esc(profile.handle)}</div>
       </section>
 
-      <section class="stats-card" aria-label="核心 Token 指标">
+      <section class="stats-card" aria-label="${esc(tr("ariaKpis"))}">
         <div class="stat-cell" data-kpi="total">
-          <div class="stat-value">${esc(kpis.totalTokensFormatted)}</div>
-          <div class="stat-label">累计 Token 数</div>
+          <div class="stat-value">${esc(fmtTok(kpis.totalTokens))}</div>
+          <div class="stat-label">${esc(tr("kpiTotal"))}</div>
         </div>
         <div class="stat-cell" data-kpi="peak">
-          <div class="stat-value">${esc(kpis.peakDayTokensFormatted)}</div>
-          <div class="stat-label">Token 用量峰值</div>
+          <div class="stat-value">${esc(fmtTok(kpis.peakDayTokens))}</div>
+          <div class="stat-label">${esc(tr("kpiPeak"))}</div>
         </div>
         <div class="stat-cell" data-kpi="duration">
-          <div class="stat-value">${esc(kpis.longestTaskFormatted)}</div>
-          <div class="stat-label">最长任务用时</div>
+          <div class="stat-value">${esc(fmtDur(kpis.longestTaskSec))}</div>
+          <div class="stat-label">${esc(tr("kpiDuration"))}</div>
         </div>
         <div class="stat-cell" data-kpi="longestStreak">
-          <div class="stat-value">${kpis.longestStreakDays} 天</div>
-          <div class="stat-label">最长连续天数</div>
+          <div class="stat-value">${esc(tr("daysUnit", { n: kpis.longestStreakDays }))}</div>
+          <div class="stat-label">${esc(tr("kpiLongestStreak"))}</div>
         </div>
         <div class="stat-cell" data-kpi="currentStreak">
-          <div class="stat-value">${kpis.currentStreakDays} 天</div>
-          <div class="stat-label">当前连续天数</div>
+          <div class="stat-value">${esc(tr("daysUnit", { n: kpis.currentStreakDays }))}</div>
+          <div class="stat-label">${esc(tr("kpiCurrentStreak"))}</div>
         </div>
       </section>
 
@@ -834,20 +896,20 @@ function render() {
       <section class="section">
         <div class="section-header">
           <div class="section-title-group">
-            <div class="section-title">Token 活动</div>
-            <button class="mini-pill" id="btn-metric-cycle" type="button" title="切换统计口径">
-              ${esc(METRIC_LABELS[meta.metric] || METRIC_LABELS.total)}
+            <div class="section-title">${esc(tr("activityTitle"))}</div>
+            <button class="mini-pill" id="btn-metric-cycle" type="button" title="${esc(tr("metricCycleTitle"))}">
+              ${esc(metricLabel(meta.metric))}
             </button>
             ${
               (meta.availableYears || []).length > 1
-                ? `<select id="year-select" class="mini-pill" aria-label="选择年份">${yearOptions}</select>`
-                : `<span class="mini-pill">${meta.year} 年</span>`
+                ? `<select id="year-select" class="mini-pill" aria-label="Year">${yearOptions}</select>`
+                : `<span class="mini-pill">${esc(tr("yearLabel", { y: meta.year }))}</span>`
             }
           </div>
           <div class="activity-tabs" role="tablist">
-            <button class="activity-tab ${state.tab === "daily" ? "active" : ""}" data-tab="daily" type="button">每天</button>
-            <button class="activity-tab ${state.tab === "weekly" ? "active" : ""}" data-tab="weekly" type="button">每周</button>
-            <button class="activity-tab ${state.tab === "cumulative" ? "active" : ""}" data-tab="cumulative" type="button">累计总量</button>
+            <button class="activity-tab ${state.tab === "daily" ? "active" : ""}" data-tab="daily" type="button">${esc(tr("tabDaily"))}</button>
+            <button class="activity-tab ${state.tab === "weekly" ? "active" : ""}" data-tab="weekly" type="button">${esc(tr("tabWeekly"))}</button>
+            <button class="activity-tab ${state.tab === "cumulative" ? "active" : ""}" data-tab="cumulative" type="button">${esc(tr("tabCumulative"))}</button>
           </div>
         </div>
         ${activityContent}
@@ -855,10 +917,10 @@ function render() {
 
       <div class="details-toggle-wrap">
         <button class="details-toggle" id="btn-toggle-details" type="button">
-          ${state.detailsOpen ? "收起模型分布与高消耗会话明细 ▴" : "查看模型分布与高消耗会话明细 ▾"}
+          ${esc(state.detailsOpen ? tr("toggleDetailsOpen") : tr("toggleDetailsClosed"))}
         </button>
         <div class="details-meta">
-          ${fmtExact(kpis.totalConversations)} 个会话 · ${fmtExact(kpis.totalCalls)} 次调用 · 活跃 ${kpis.activeDaysCount} 天
+          ${esc(tr("detailsMeta", { convs: fmtNum(kpis.totalConversations), calls: fmtNum(kpis.totalCalls), days: kpis.activeDaysCount }))}
         </div>
       </div>
 
@@ -872,6 +934,19 @@ function render() {
 function bindEvents() {
   const data = state.data;
   if (!data) return;
+
+  // Language dropdown
+  document.getElementById("btn-lang")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    state.langMenuOpen = !state.langMenuOpen;
+    render();
+  });
+  document.querySelectorAll("[data-lang]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setLanguage(btn.getAttribute("data-lang"));
+    });
+  });
 
   // Search box
   const searchInput = document.getElementById("search-input");
@@ -974,27 +1049,31 @@ function bindEvents() {
     cell.addEventListener("mouseenter", (e) => {
       const k = data.kpis;
       if (kind === "total") {
-        showTooltip(e, `累计 ${fmtExact(k.totalTokens)} Tokens`, [
-          `新增输入：${fmtZh(k.totalInputTokens)} (${fmtExact(k.totalInputTokens)})`,
-          `缓存读取：${fmtZh(k.totalCacheReadTokens)} (${fmtExact(k.totalCacheReadTokens)})`,
-          `模型输出：${fmtZh(k.totalOutputTokens)} (${fmtExact(k.totalOutputTokens)})`,
+        showTooltip(e, tr("ttTotalTitle", { n: fmtNum(k.totalTokens) }), [
+          tr("ttInput", { short: fmtTok(k.totalInputTokens), exact: fmtNum(k.totalInputTokens) }),
+          tr("ttCache", { short: fmtTok(k.totalCacheReadTokens), exact: fmtNum(k.totalCacheReadTokens) }),
+          tr("ttOutput", { short: fmtTok(k.totalOutputTokens), exact: fmtNum(k.totalOutputTokens) }),
         ]);
       } else if (kind === "peak") {
-        showTooltip(e, `单日峰值 ${fmtExact(k.peakDayTokens)} Tokens`, [
-          k.peakDayDate ? `日期：${fmtDateZh(k.peakDayDate)}` : "暂无活跃记录",
+        showTooltip(e, tr("ttPeakTitle", { n: fmtNum(k.peakDayTokens) }), [
+          k.peakDayDate ? tr("ttPeakDate", { date: fmtDate(k.peakDayDate) }) : tr("ttNoActive"),
         ]);
       } else if (kind === "duration") {
-        showTooltip(e, `最长任务活跃用时：${k.longestTaskFormatted}`, [
-          k.longestTaskTitle ? `任务：${k.longestTaskTitle}` : "按单会话连续活跃间隔（≤30分钟）累计",
-          k.longestTaskDate ? `日期：${fmtDateZh(k.longestTaskDate)}` : "",
-        ].filter(Boolean));
+        showTooltip(
+          e,
+          tr("ttDurTitle", { dur: fmtDur(k.longestTaskSec) }),
+          [
+            k.longestTaskTitle ? tr("ttDurTask", { title: k.longestTaskTitle }) : tr("ttDurHint"),
+            k.longestTaskDate ? tr("ttPeakDate", { date: fmtDate(k.longestTaskDate) }) : "",
+          ].filter(Boolean)
+        );
       } else if (kind === "longestStreak") {
-        showTooltip(e, `最长连续活跃 ${k.longestStreakDays} 天`, [
-          `历史累计活跃天数：${k.activeDaysCount} 天`,
+        showTooltip(e, tr("ttStreakLong", { n: k.longestStreakDays }), [
+          tr("ttStreakActiveDays", { n: k.activeDaysCount }),
         ]);
       } else if (kind === "currentStreak") {
-        showTooltip(e, `当前连续活跃 ${k.currentStreakDays} 天`, [
-          `按本地时区 ${data.meta.timeZone} 统计`,
+        showTooltip(e, tr("ttStreakCurrent", { n: k.currentStreakDays }), [
+          tr("ttTz", { tz: data.meta.timeZone }),
         ]);
       }
     });
@@ -1008,12 +1087,12 @@ function bindEvents() {
     const p = (state._quotaPills || [])[idx];
     if (!p) return;
     el.addEventListener("mouseenter", (e) => {
-      const lines = [`剩余额度：${p.pct}%`];
+      const lines = [tr("quotaRemaining", { pct: p.pct })];
       if (p.description) lines.push(p.description);
       if (p.resetTime) {
         try {
           const dt = new Date(p.resetTime);
-          lines.push(`重置时间：${dt.toLocaleString("zh-CN", { timeZone: data.meta.timeZone })}`);
+          lines.push(tr("quotaReset", { time: dt.toLocaleString(state.lang, { timeZone: data.meta.timeZone }) }));
         } catch {
           // ignore
         }
@@ -1033,12 +1112,12 @@ function bindEvents() {
       const lines =
         day.tokens > 0
           ? [
-              `总计：${fmtZh(day.tokens)} (${fmtExact(day.tokens)})`,
-              `输入 ${fmtZh(day.inputTokens || 0)} · 缓存 ${fmtZh(day.cacheReadTokens || 0)} · 输出 ${fmtZh(day.outputTokens || 0)}`,
-              `模型调用：${fmtExact(day.calls || 0)} 次`,
+              tr("ttDayTotal", { short: fmtTok(day.tokens), exact: fmtNum(day.tokens) }),
+              tr("ttDayBreak", { inp: fmtTok(day.inputTokens || 0), cache: fmtTok(day.cacheReadTokens || 0), out: fmtTok(day.outputTokens || 0) }),
+              tr("ttDayCalls", { n: fmtNum(day.calls || 0) }),
             ]
-          : ["当日无 Token 消耗记录"];
-      showTooltip(e, fmtDateZh(day.date), lines);
+          : [tr("ttDayNone")];
+      showTooltip(e, fmtDate(day.date), lines);
     });
     dot.addEventListener("mousemove", positionTooltip);
     dot.addEventListener("mouseleave", hideTooltip);
@@ -1051,8 +1130,8 @@ function bindEvents() {
     if (!w) return;
     col.addEventListener("mouseenter", (e) => {
       showTooltip(e, `${w.startDate} ~ ${w.endDate}`, [
-        `本周消耗：${fmtZh(w.tokens)} (${fmtExact(w.tokens)})`,
-        `调用次数：${fmtExact(w.calls)} 次`,
+        tr("ttWeekTotal", { short: fmtTok(w.tokens), exact: fmtNum(w.tokens) }),
+        tr("ttWeekCalls", { n: fmtNum(w.calls) }),
       ]);
     });
     col.addEventListener("mousemove", positionTooltip);
@@ -1065,9 +1144,9 @@ function bindEvents() {
     const c = data.activity.cumulative[idx];
     if (!c) return;
     rect.addEventListener("mouseenter", (e) => {
-      showTooltip(e, `截至 ${fmtDateZh(c.date)}`, [
-        `${data.meta.year} 年累计：${fmtZh(c.total)} (${fmtExact(c.total)})`,
-        `当周新增：+${fmtZh(c.delta)}`,
+      showTooltip(e, tr("ttCumTitle", { date: fmtDate(c.date) }), [
+        tr("ttCumTotal", { y: data.meta.year, short: fmtTok(c.total), exact: fmtNum(c.total) }),
+        tr("ttCumDelta", { short: fmtTok(c.delta) }),
       ]);
     });
     rect.addEventListener("mousemove", positionTooltip);
@@ -1082,10 +1161,10 @@ function closeModal() {
 function processAvatarBlobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.onerror = () => reject(new Error("read failed"));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error("图片格式不受支持"));
+      img.onerror = () => reject(new Error("unsupported image"));
       img.onload = () => {
         const size = 192;
         const canvas = document.createElement("canvas");
@@ -1120,12 +1199,12 @@ function openEditProfileModal() {
     candidates.length > 0
       ? `
         <div class="form-field">
-          <label class="form-label">快速同步本机账号</label>
+          <label class="form-label">${esc(tr("presetsLabel"))}</label>
           <div class="preset-row">
             ${candidates
               .map(
                 (c, i) =>
-                  `<button type="button" class="preset-chip" data-preset-idx="${i}">${esc(c.label)}：${esc(c.displayName)} (${esc(c.handle)})</button>`
+                  `<button type="button" class="preset-chip" data-preset-idx="${i}">${esc(localizeCandidateLabel(c.label, state.lang))}: ${esc(c.displayName)} (${esc(c.handle)})</button>`
               )
               .join("")}
           </div>
@@ -1137,48 +1216,48 @@ function openEditProfileModal() {
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card" id="edit-modal-card" role="dialog" aria-modal="true">
         <div class="modal-header">
-          <div class="modal-title">编辑个人资料与头像</div>
+          <div class="modal-title">${esc(tr("editModalTitle"))}</div>
           <button class="modal-close" id="modal-close" type="button">×</button>
         </div>
         <form id="edit-profile-form">
           ${presetsHtml}
           <div class="form-field">
-            <label class="form-label">头像</label>
+            <label class="form-label">${esc(tr("avatarLabel"))}</label>
             <div class="avatar-edit-row">
               <div class="avatar-preview-sm" id="avatar-preview-sm" style="background:${esc(selectedColor)}">
-                ${draftAvatarDataUrl ? `<img class="avatar-img" src="${esc(draftAvatarDataUrl)}" alt="头像预览" />` : esc(p.initials || "U")}
+                ${draftAvatarDataUrl ? `<img class="avatar-img" src="${esc(draftAvatarDataUrl)}" alt="avatar" />` : esc(p.initials || "U")}
               </div>
               <div class="avatar-edit-actions">
                 <div class="avatar-btn-row">
-                  <button type="button" class="mini-pill" id="btn-upload-avatar">上传头像图片</button>
-                  <button type="button" class="mini-pill ${draftAvatarDataUrl ? "" : "hidden"}" id="btn-clear-avatar">改用文字头像</button>
+                  <button type="button" class="mini-pill" id="btn-upload-avatar">${esc(tr("uploadAvatar"))}</button>
+                  <button type="button" class="mini-pill ${draftAvatarDataUrl ? "" : "hidden"}" id="btn-clear-avatar">${esc(tr("clearAvatar"))}</button>
                   <input type="file" id="inp-avatar-file" accept="image/*" class="hidden" />
                 </div>
-                <div class="form-hint">支持选择本地图片，或直接按 ⌘V 粘贴 Google 头像截图。</div>
+                <div class="form-hint">${esc(tr("avatarHint"))}</div>
               </div>
             </div>
           </div>
           <div class="form-field">
-            <label class="form-label">显示名称</label>
+            <label class="form-label">${esc(tr("nameLabel"))}</label>
             <input class="form-input" id="inp-name" value="${esc(p.displayName)}" maxlength="40" required />
           </div>
           <div class="form-field">
-            <label class="form-label">账号 / 邮箱 Handle</label>
-            <input class="form-input" id="inp-handle" value="${esc(p.handle)}" maxlength="60" placeholder="例如 @username 或 you@gmail.com" required />
+            <label class="form-label">${esc(tr("handleLabel"))}</label>
+            <input class="form-input" id="inp-handle" value="${esc(p.handle)}" maxlength="60" placeholder="${esc(tr("handlePlaceholder"))}" required />
           </div>
           <div class="form-field">
-            <label class="form-label">文字头像（未上传图片时显示，1–3 字）</label>
+            <label class="form-label">${esc(tr("initialsLabel"))}</label>
             <input class="form-input" id="inp-initials" value="${esc(p.initials)}" maxlength="3" required />
           </div>
           <div class="form-field">
-            <label class="form-label">文字头像背景色</label>
+            <label class="form-label">${esc(tr("colorLabel"))}</label>
             <div class="swatch-row">${swatches}</div>
           </div>
-          <div class="form-hint">说明：Antigravity 插件沙盒出于隐私隔离不直接开放宿主 Google 登录昵称与头像，修改后将持久保存在本机。</div>
+          <div class="form-hint">${esc(tr("sandboxHint"))}</div>
           <div class="modal-footer">
-            <button class="btn-secondary" id="btn-reset-system" type="button" style="margin-right:auto;">恢复本机默认</button>
-            <button class="btn-secondary" id="btn-cancel-modal" type="button">取消</button>
-            <button class="btn-primary" type="submit">保存</button>
+            <button class="btn-secondary" id="btn-reset-system" type="button" style="margin-right:auto;">${esc(tr("resetDefault"))}</button>
+            <button class="btn-secondary" id="btn-cancel-modal" type="button">${esc(tr("cancel"))}</button>
+            <button class="btn-primary" type="submit">${esc(tr("save"))}</button>
           </div>
         </form>
       </div>
@@ -1192,7 +1271,7 @@ function openEditProfileModal() {
     if (!prev) return;
     prev.style.background = selectedColor;
     if (draftAvatarDataUrl) {
-      prev.innerHTML = `<img class="avatar-img" src="${esc(draftAvatarDataUrl)}" alt="头像预览" />`;
+      prev.innerHTML = `<img class="avatar-img" src="${esc(draftAvatarDataUrl)}" alt="avatar" />`;
       clearBtn?.classList.remove("hidden");
     } else {
       prev.textContent = initialsVal;
@@ -1205,9 +1284,9 @@ function openEditProfileModal() {
     try {
       draftAvatarDataUrl = await processAvatarBlobToDataUrl(file);
       syncPreview();
-      showToast("头像图片已载入，点击保存生效");
+      showToast(tr("avatarLoadedToast"));
     } catch {
-      showToast("头像图片解析失败");
+      showToast(tr("avatarErrToast"));
     }
   }
 
@@ -1234,7 +1313,6 @@ function openEditProfileModal() {
   });
   document.getElementById("modal-close")?.addEventListener("click", cleanupClose);
   document.getElementById("btn-cancel-modal")?.addEventListener("click", cleanupClose);
-
   document.getElementById("btn-upload-avatar")?.addEventListener("click", () => {
     document.getElementById("inp-avatar-file")?.click();
   });
@@ -1250,8 +1328,7 @@ function openEditProfileModal() {
 
   document.querySelectorAll("[data-preset-idx]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const idx = Number(btn.getAttribute("data-preset-idx"));
-      const c = candidates[idx];
+      const c = candidates[Number(btn.getAttribute("data-preset-idx"))];
       if (!c) return;
       document.getElementById("inp-name").value = c.displayName;
       document.getElementById("inp-handle").value = c.handle;
@@ -1300,29 +1377,29 @@ function openAddSiteModal() {
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card" role="dialog" aria-modal="true">
         <div class="modal-header">
-          <div class="modal-title">添加精选站点</div>
+          <div class="modal-title">${esc(tr("siteModalTitle"))}</div>
           <button class="modal-close" id="modal-close" type="button">×</button>
         </div>
         <form id="add-site-form">
           <div class="form-field">
-            <label class="form-label">站点名称</label>
-            <input class="form-input" id="site-title" placeholder="例如：My Awesome App" maxlength="60" required />
+            <label class="form-label">${esc(tr("siteNameLabel"))}</label>
+            <input class="form-input" id="site-title" placeholder="${esc(tr("siteNamePlaceholder"))}" maxlength="60" required />
           </div>
           <div class="form-field">
-            <label class="form-label">站点网址</label>
+            <label class="form-label">${esc(tr("siteUrlLabel"))}</label>
             <input class="form-input" id="site-url" placeholder="https://example.com" maxlength="300" required />
           </div>
           <div class="form-field">
-            <label class="form-label">一句话简介（可选）</label>
-            <input class="form-input" id="site-desc" placeholder="展示在个人主页的作品介绍" maxlength="120" />
+            <label class="form-label">${esc(tr("siteDescLabel"))}</label>
+            <input class="form-input" id="site-desc" placeholder="${esc(tr("siteDescPlaceholder"))}" maxlength="120" />
           </div>
           <div class="form-field">
-            <label class="form-label">标签（可选）</label>
-            <input class="form-input" id="site-badge" placeholder="例如：SaaS / AI 工具" maxlength="24" />
+            <label class="form-label">${esc(tr("siteBadgeLabel"))}</label>
+            <input class="form-input" id="site-badge" placeholder="${esc(tr("siteBadgePlaceholder"))}" maxlength="24" />
           </div>
           <div class="modal-footer">
-            <button class="btn-secondary" id="btn-cancel-modal" type="button">取消</button>
-            <button class="btn-primary" type="submit">添加</button>
+            <button class="btn-secondary" id="btn-cancel-modal" type="button">${esc(tr("cancel"))}</button>
+            <button class="btn-primary" type="submit">${esc(tr("addBtn"))}</button>
           </div>
         </form>
       </div>
@@ -1366,11 +1443,9 @@ async function drawShareCardDataUrl(data) {
   const ctx = canvas.getContext("2d");
   const { profile, kpis, activity, meta } = data;
 
-  // Clean Codex white background
   ctx.fillStyle = "#FFFFFF";
   ctx.fillRect(0, 0, W, H);
 
-  // Avatar circle (photo or initials)
   const cx = W / 2;
   const cy = 124;
   const ar = 64;
@@ -1396,7 +1471,6 @@ async function drawShareCardDataUrl(data) {
     ctx.fillText(initStr, cx, cy + 2);
   }
 
-  // Name & handle
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#111827";
@@ -1406,7 +1480,6 @@ async function drawShareCardDataUrl(data) {
   ctx.font = '400 20px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   ctx.fillText(profile.handle || "", cx, 260);
 
-  // 5-KPI rounded card
   const cardX = 110;
   const cardY = 304;
   const cardW = W - 220;
@@ -1420,11 +1493,11 @@ async function drawShareCardDataUrl(data) {
   ctx.stroke();
 
   const metrics = [
-    [kpis.totalTokensFormatted, "累计 Token 数"],
-    [kpis.peakDayTokensFormatted, "Token 用量峰值"],
-    [kpis.longestTaskFormatted, "最长任务用时"],
-    [`${kpis.longestStreakDays} 天`, "最长连续天数"],
-    [`${kpis.currentStreakDays} 天`, "当前连续天数"],
+    [fmtTok(kpis.totalTokens), tr("kpiTotal")],
+    [fmtTok(kpis.peakDayTokens), tr("kpiPeak")],
+    [fmtDur(kpis.longestTaskSec), tr("kpiDuration")],
+    [tr("daysUnit", { n: kpis.longestStreakDays }), tr("kpiLongestStreak")],
+    [tr("daysUnit", { n: kpis.currentStreakDays }), tr("kpiCurrentStreak")],
   ];
   const colW = cardW / 5;
   metrics.forEach(([val, lbl], i) => {
@@ -1437,13 +1510,11 @@ async function drawShareCardDataUrl(data) {
     ctx.fillText(lbl, mx, cardY + 80);
   });
 
-  // Activity section header
   ctx.textAlign = "left";
   ctx.fillStyle = "#111827";
   ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(`Token 活动 (${meta.year})`, cardX, 478);
+  ctx.fillText(`${tr("activityTitle")} (${meta.year})`, cardX, 478);
 
-  // Circular dot heatmap
   const palette = ["#EBEEF2", "#B9E2FA", "#69C0F7", "#1D88E5", "#0B5394"];
   const cols = activity.numWeeks || 53;
   const gap = 6;
@@ -1464,19 +1535,17 @@ async function drawShareCardDataUrl(data) {
     ctx.fill();
   }
 
-  // Month axis labels
   const axisY = startY + 7 * (dotSize + gap) + 22;
   ctx.fillStyle = "#8E8E93";
   ctx.font = '400 17px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   for (const m of activity.monthLabels || []) {
     const mx = cardX + m.weekIndex * (dotSize + gap);
-    ctx.fillText(m.label, mx, axisY);
+    ctx.fillText(formatMonth(m.month, state.lang), mx, axisY);
   }
 
-  // Subtle footer
   ctx.fillStyle = "#A1A1AA";
   ctx.font = '400 16px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText("Google Antigravity · Local Token Usage", cardX, H - 36);
+  ctx.fillText(tr("shareFooter"), cardX, H - 36);
   ctx.textAlign = "right";
   ctx.fillText(meta.todayLocal || "", cardX + cardW, H - 36);
 
@@ -1488,25 +1557,25 @@ async function openShareModal() {
   const dataUrl = await drawShareCardDataUrl(state.data);
   const { profile, kpis, meta } = state.data;
   const shareText = [
-    `${profile.displayName} (${profile.handle}) 的 Antigravity Token 战报`,
-    `• 累计 Token 数：${kpis.totalTokensFormatted} (${fmtExact(kpis.totalTokens)})`,
-    `• 单日用量峰值：${kpis.peakDayTokensFormatted}${kpis.peakDayDate ? ` (${kpis.peakDayDate})` : ""}`,
-    `• 最长任务用时：${kpis.longestTaskFormatted}`,
-    `• 最长连续天数：${kpis.longestStreakDays} 天｜当前连续：${kpis.currentStreakDays} 天`,
-    `• 统计日期：${meta.todayLocal}`,
+    tr("shareTextHeader", { name: profile.displayName, handle: profile.handle }),
+    tr("shareTextTotal", { short: fmtTok(kpis.totalTokens), exact: fmtNum(kpis.totalTokens) }),
+    tr("shareTextPeak", { short: fmtTok(kpis.peakDayTokens), date: kpis.peakDayDate ? ` (${kpis.peakDayDate})` : "" }),
+    tr("shareTextDuration", { dur: fmtDur(kpis.longestTaskSec) }),
+    tr("shareTextStreak", { long: kpis.longestStreakDays, cur: kpis.currentStreakDays }),
+    tr("shareTextDate", { date: meta.todayLocal }),
   ].join("\n");
 
   $modalRoot.innerHTML = `
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card share-modal" role="dialog" aria-modal="true">
         <div class="modal-header">
-          <div class="modal-title">分享 Token 战报</div>
+          <div class="modal-title">${esc(tr("shareModalTitle"))}</div>
           <button class="modal-close" id="modal-close" type="button">×</button>
         </div>
-        <img class="share-preview-img" src="${dataUrl}" alt="Token 用量分享卡片预览" />
+        <img class="share-preview-img" src="${dataUrl}" alt="${esc(tr("sharePreviewAlt"))}" />
         <div class="modal-footer">
-          <button class="btn-secondary" id="btn-copy-summary" type="button">复制文字战报</button>
-          <a class="btn-primary" id="btn-download-png" href="${dataUrl}" download="antigravity-token-usage-${esc(meta.todayLocal)}.png" style="display:inline-flex;align-items:center;text-decoration:none;">下载 PNG 卡片</a>
+          <button class="btn-secondary" id="btn-copy-summary" type="button">${esc(tr("copyTextBtn"))}</button>
+          <a class="btn-primary" id="btn-download-png" href="${dataUrl}" download="antigravity-token-usage-${esc(meta.todayLocal)}.png" style="display:inline-flex;align-items:center;text-decoration:none;">${esc(tr("downloadPngBtn"))}</a>
         </div>
       </div>
     </div>
@@ -1519,12 +1588,19 @@ async function openShareModal() {
   document.getElementById("btn-copy-summary")?.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(shareText);
-      showToast("已复制战报文本");
+      showToast(tr("copiedToast"));
     } catch {
-      showToast("复制失败，请手动下载 PNG 卡片");
+      showToast(tr("copyFailToast"));
     }
   });
 }
+
+document.addEventListener("click", () => {
+  if (state.langMenuOpen) {
+    state.langMenuOpen = false;
+    render();
+  }
+});
 
 window.addEventListener("scroll", () => {
   document.getElementById("topbar")?.classList.toggle("scrolled", window.scrollY > 4);
@@ -1551,26 +1627,24 @@ window.__CODEX_UI__ = {
       resolveBridgeReady(bridge);
       resolveBridgeReady = null;
     }
-    // Sync host theme/timeZone prefs in <1ms without triggering redundant 400-dir scan on fresh snapshots
     if (!state.didRevalidate) {
       state.didRevalidate = true;
       const shouldRevalidate = !state.data;
       if (shouldRevalidate) {
         const el = document.getElementById("loading-status-text");
-        if (el) el.textContent = "正在汇总本地会话记录…";
+        if (el) el.textContent = tr("loadingSync");
       }
       fetchStats({
         revalidate: shouldRevalidate,
         silent: Boolean(state.data),
         timeZone: bridge?.hostContext?.timeZone,
         theme: bridge?.hostContext?.theme,
+        lang: state.lang,
       });
     }
   },
 };
 
-// Stage-1 Instant Frame-0 Paint: render immediately from server-injected snapshot
-// BEFORE the deferred @modelcontextprotocol/ext-apps module even starts parsing!
 if (window.__INITIAL_DATA__ && window.__INITIAL_DATA__.kpis) {
   receiveData(window.__INITIAL_DATA__, { forceRender: true });
 }
