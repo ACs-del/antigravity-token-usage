@@ -11,6 +11,12 @@ import {
   normalizeLang,
   t,
 } from "./i18n.js";
+import {
+  DEFAULT_PLAN_ID,
+  SUBSCRIPTION_PLANS,
+  formatUsd,
+  resolvePlan,
+} from "./pricing.js";
 
 const AVATAR_PRESETS = [
   "#EAB81A",
@@ -25,6 +31,7 @@ const AVATAR_PRESETS = [
 const METRIC_ORDER = ["total", "uncached", "output"];
 
 const initialLang = normalizeLang(window.__INITIAL_LANG__ || DEFAULT_LANG);
+const initialPlan = window.__INITIAL_PLAN__ || {};
 document.documentElement.lang = initialLang;
 
 const state = {
@@ -33,6 +40,10 @@ const state = {
   quotaFetched: false,
   lang: initialLang,
   langMenuOpen: false,
+  planId: initialPlan.planId || DEFAULT_PLAN_ID,
+  customPlanUsd:
+    typeof initialPlan.customPlanUsd === "number" ? initialPlan.customPlanUsd : 19.99,
+  planMenuOpen: false,
   tab: "daily", // "daily" | "weekly" | "cumulative"
   detailsOpen: true,
   loading: false,
@@ -673,6 +684,129 @@ function renderShowcaseSection(profile) {
   `;
 }
 
+function planLabel(planId) {
+  if (planId === "free") return tr("planFree");
+  if (planId === "plus") return tr("planPlus");
+  if (planId === "pro") return tr("planPro");
+  if (planId === "ultra5") return tr("planUltra5");
+  if (planId === "ultra20") return tr("planUltra20");
+  if (planId === "custom") return tr("planCustom");
+  return tr("planPro");
+}
+
+function computePlanVerdict(kpis) {
+  const plan = resolvePlan(state.planId, state.customPlanUsd);
+  const periodUsd = Number(kpis.last30dUsd ?? kpis.totalUsd ?? 0);
+  const price = plan.monthlyUsd;
+  if (price <= 0) {
+    return {
+      plan,
+      periodUsd,
+      price,
+      ratioText: "∞",
+      deltaText: tr("valSaved", { usd: formatUsd(periodUsd) }),
+      verdictText: tr("verdictFree"),
+      tone: "great",
+    };
+  }
+  const ratio = periodUsd / price;
+  const diff = periodUsd - price;
+  let tone = "low";
+  let verdictText = tr("verdictLow");
+  if (ratio >= 5) {
+    tone = "great";
+    verdictText = tr("verdictInsane");
+  } else if (ratio >= 1.5) {
+    tone = "great";
+    verdictText = tr("verdictGreat");
+  } else if (ratio >= 1.0) {
+    tone = "good";
+    verdictText = tr("verdictWorth");
+  }
+  return {
+    plan,
+    periodUsd,
+    price,
+    ratioText: `${ratio.toFixed(ratio >= 10 ? 1 : 2)}×`,
+    deltaText: diff >= 0 ? tr("valSaved", { usd: formatUsd(diff) }) : tr("valShort", { usd: formatUsd(-diff) }),
+    verdictText,
+    tone,
+  };
+}
+
+async function persistPlan(planId, customPlanUsd) {
+  try {
+    const bridge = await getBridge();
+    await bridge.callServerTool({
+      name: "app_get_stats",
+      arguments: {
+        planId,
+        customPlanUsd: planId === "custom" ? Number(customPlanUsd) : undefined,
+        revalidate: false,
+      },
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+function renderValueCard(kpis) {
+  if (typeof kpis.totalUsd !== "number") return "";
+  const v = computePlanVerdict(kpis);
+  const activeLabel =
+    v.plan.id === "custom"
+      ? `${tr("planCustom").replace(/\([^)]*\)/, "").trim()} (${formatUsd(v.price)})`
+      : planLabel(v.plan.id);
+
+  const menuHtml = state.planMenuOpen
+    ? `
+      <div class="plan-menu" role="menu">
+        ${SUBSCRIPTION_PLANS.map(
+          (p) => `
+          <button class="lang-option ${p.id === state.planId ? "active" : ""}" data-plan="${p.id}" type="button" role="menuitem">
+            <span>${esc(planLabel(p.id))}</span>
+            <span>${p.id === state.planId ? "✓" : ""}</span>
+          </button>
+        `
+        ).join("")}
+      </div>
+    `
+    : "";
+
+  const customInputHtml =
+    state.planId === "custom"
+      ? `<input type="number" min="0" max="100000" step="0.01" id="custom-plan-input" class="custom-price-input" value="${esc(state.customPlanUsd)}" placeholder="${esc(tr("valCustomPrice"))}" aria-label="${esc(tr("valCustomPrice"))}" />`
+      : "";
+
+  return `
+    <section class="value-card" aria-label="${esc(tr("valTitle"))}">
+      <div class="value-top" style="align-items:center;">
+        <div class="value-title-row">
+          <span class="value-title">${esc(tr("valTitle"))}</span>
+          <span class="verdict-pill ${v.tone}">${esc(v.ratioText)} · ${esc(v.verdictText)}</span>
+        </div>
+        <div class="value-controls">
+          <div class="plan-wrap" id="plan-wrap">
+            <button class="plan-btn" id="btn-plan" type="button" aria-haspopup="menu" aria-expanded="${state.planMenuOpen}">
+              <span>${esc(tr("valPlanLabel"))}: ${esc(activeLabel)}</span>
+              <span style="opacity:0.65;">▾</span>
+            </button>
+            ${menuHtml}
+          </div>
+          ${customInputHtml}
+        </div>
+      </div>
+      <div class="value-nums-row">
+        <span class="value-big">${esc(formatUsd(v.periodUsd))}</span>
+        <span class="value-sub-metric">${esc(tr("valLast30d"))} · ${esc(v.deltaText)}</span>
+        <span class="value-sub-metric">${esc(tr("valAllTime"))}: <strong>${esc(formatUsd(kpis.totalUsd))}</strong></span>
+        ${kpis.cacheSavedUsd > 0 ? `<span class="value-sub-metric">${esc(tr("valCacheSaved", { usd: formatUsd(kpis.cacheSavedUsd) }))}</span>` : ""}
+      </div>
+      <div class="value-foot">${esc(tr("valFootnote", { usd: formatUsd(kpis.unlabeledUsd || 0) }))}</div>
+    </section>
+  `;
+}
+
 function renderDetailsDrawer(data) {
   if (!state.detailsOpen) return "";
   const modelsHtml = (data.models || [])
@@ -685,7 +819,7 @@ function renderDetailsDrawer(data) {
           <div class="model-row-top">
             <span class="model-name" title="${esc(m.id)}">${esc(mName)}</span>
             <span class="model-nums">
-              <strong>${esc(fmtTok(m.tokens))}</strong> (${m.sharePct}%) · ${esc(tr("modelRowMeta", { calls: fmtNum(m.calls), cache: m.cacheHitPct }))}
+              <strong>${esc(fmtTok(m.tokens))}</strong>${typeof m.usd === "number" ? ` · <strong>${esc(formatUsd(m.usd))}</strong>` : ""} (${m.sharePct}%) · ${esc(tr("modelRowMeta", { calls: fmtNum(m.calls), cache: m.cacheHitPct }))}
             </span>
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:${widthPct}%"></div></div>
@@ -863,7 +997,9 @@ function render() {
           ${renderAvatarContent(profile)}
         </div>
         <h1 class="hero-name">${esc(profile.displayName)}</h1>
-        <div class="hero-handle">${esc(profile.handle)}</div>
+        <div class="hero-handle">
+          ${esc(profile.handle)}${profile.authMethod ? `<span class="agy-badge">Antigravity</span>` : ""}
+        </div>
       </section>
 
       <section class="stats-card" aria-label="${esc(tr("ariaKpis"))}">
@@ -890,6 +1026,8 @@ function render() {
       </section>
 
       ${renderQuotaStrip()}
+
+      ${renderValueCard(kpis)}
 
       ${renderShowcaseSection(profile)}
 
@@ -938,6 +1076,7 @@ function bindEvents() {
   // Language dropdown
   document.getElementById("btn-lang")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    state.planMenuOpen = false;
     state.langMenuOpen = !state.langMenuOpen;
     render();
   });
@@ -947,6 +1086,35 @@ function bindEvents() {
       setLanguage(btn.getAttribute("data-lang"));
     });
   });
+
+  // Plan selector dropdown
+  document.getElementById("btn-plan")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    state.langMenuOpen = false;
+    state.planMenuOpen = !state.planMenuOpen;
+    render();
+  });
+  document.querySelectorAll("[data-plan]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pid = btn.getAttribute("data-plan") || DEFAULT_PLAN_ID;
+      state.planId = pid;
+      state.planMenuOpen = false;
+      render();
+      void persistPlan(pid, state.customPlanUsd);
+    });
+  });
+  const customPlanInput = document.getElementById("custom-plan-input");
+  if (customPlanInput) {
+    customPlanInput.addEventListener("change", (e) => {
+      const val = Number(e.target.value);
+      if (Number.isFinite(val) && val >= 0 && val <= 100000) {
+        state.customPlanUsd = val;
+        render();
+        void persistPlan("custom", val);
+      }
+    });
+  }
 
   // Search box
   const searchInput = document.getElementById("search-input");
@@ -1253,9 +1421,9 @@ function openEditProfileModal() {
             <label class="form-label">${esc(tr("colorLabel"))}</label>
             <div class="swatch-row">${swatches}</div>
           </div>
-          <div class="form-hint">${esc(tr("sandboxHint"))}</div>
+          <div class="form-hint">${esc(tr("agyHint"))}</div>
           <div class="modal-footer">
-            <button class="btn-secondary" id="btn-reset-system" type="button" style="margin-right:auto;">${esc(tr("resetDefault"))}</button>
+            <button class="btn-secondary" id="btn-reset-system" type="button" style="margin-right:auto;">${esc(tr("resetAgy"))}</button>
             <button class="btn-secondary" id="btn-cancel-modal" type="button">${esc(tr("cancel"))}</button>
             <button class="btn-primary" type="submit">${esc(tr("save"))}</button>
           </div>
@@ -1543,9 +1711,16 @@ async function drawShareCardDataUrl(data) {
     ctx.fillText(formatMonth(m.month, state.lang), mx, axisY);
   }
 
+  const verdict = typeof kpis.totalUsd === "number" ? computePlanVerdict(kpis) : null;
   ctx.fillStyle = "#A1A1AA";
   ctx.font = '400 16px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(tr("shareFooter"), cardX, H - 36);
+  ctx.fillText(
+    verdict
+      ? `${tr("shareFooter")}  ·  API ≈ ${formatUsd(kpis.totalUsd)} (${verdict.ratioText} vs ${verdict.plan.name})`
+      : tr("shareFooter"),
+    cardX,
+    H - 36
+  );
   ctx.textAlign = "right";
   ctx.fillText(meta.todayLocal || "", cardX + cardW, H - 36);
 
@@ -1556,9 +1731,20 @@ async function openShareModal() {
   if (!state.data) return;
   const dataUrl = await drawShareCardDataUrl(state.data);
   const { profile, kpis, meta } = state.data;
+  const verdict = typeof kpis.totalUsd === "number" ? computePlanVerdict(kpis) : null;
   const shareText = [
     tr("shareTextHeader", { name: profile.displayName, handle: profile.handle }),
     tr("shareTextTotal", { short: fmtTok(kpis.totalTokens), exact: fmtNum(kpis.totalTokens) }),
+    ...(verdict
+      ? [
+          tr("shareTextValue", {
+            all: formatUsd(kpis.totalUsd),
+            d30: formatUsd(kpis.last30dUsd || 0),
+            ratio: verdict.ratioText,
+            plan: verdict.plan.name,
+          }),
+        ]
+      : []),
     tr("shareTextPeak", { short: fmtTok(kpis.peakDayTokens), date: kpis.peakDayDate ? ` (${kpis.peakDayDate})` : "" }),
     tr("shareTextDuration", { dur: fmtDur(kpis.longestTaskSec) }),
     tr("shareTextStreak", { long: kpis.longestStreakDays, cur: kpis.currentStreakDays }),
@@ -1596,8 +1782,9 @@ async function openShareModal() {
 }
 
 document.addEventListener("click", () => {
-  if (state.langMenuOpen) {
+  if (state.langMenuOpen || state.planMenuOpen) {
     state.langMenuOpen = false;
+    state.planMenuOpen = false;
     render();
   }
 });

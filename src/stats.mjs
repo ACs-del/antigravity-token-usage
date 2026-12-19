@@ -3,6 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { calcCacheSavingsUsd, calcCostUsd, getModelRate } from "./pricing.js";
 
 const SKIP_DIRS = new Set([
   "scratch",
@@ -15,7 +16,7 @@ const SKIP_DIRS = new Set([
   "browser_sandbox",
 ]);
 
-const IDENTITY_TTL_MS = 24 * 60 * 60 * 1000;
+const IDENTITY_TTL_MS = 10 * 60 * 1000;
 const QUOTA_TTL_MS = 15 * 60 * 1000;
 const SNAPSHOT_STALE_MS = 30_000;
 
@@ -92,22 +93,14 @@ function deriveInitials(name, fallbackUser = "U") {
   return clean.slice(0, 2).toUpperCase() || "U";
 }
 
-function getOsUsername() {
-  try {
-    return os.userInfo().username || process.env.USER || process.env.LOGNAME || "user";
-  } catch {
-    return process.env.USER || process.env.LOGNAME || "user";
-  }
-}
-
 function buildFallbackIdentity() {
-  const osUser = getOsUsername();
   const c = {
-    label: "本机系统账号",
-    displayName: osUser,
-    handle: `@${osUser}`,
-    initials: deriveInitials(osUser, osUser),
-    avatarColor: "#EAB81A",
+    label: "Antigravity Account",
+    sourceType: "antigravity",
+    displayName: "Antigravity User",
+    handle: "@antigravity",
+    initials: "AG",
+    avatarColor: "#1D88E5",
     avatarDataUrl: "",
   };
   return {
@@ -120,30 +113,21 @@ function buildFallbackIdentity() {
       avatarDataUrl: "",
       isPrivate: true,
       source: "auto",
+      authMethod: "",
       showcase: [],
     },
-    candidates: [c],
+    candidates: [],
   };
 }
 
-async function readMacCustomAvatarAsync(osUser) {
-  if (process.platform !== "darwin" || !osUser) return "";
-  const raw = await runExecFileAsync(
-    "/usr/bin/dscl",
-    [".", "-read", `/Users/${osUser}`, "JPEGPhoto"],
-    { timeout: 1500, maxBuffer: 4 * 1024 * 1024 }
-  );
-  if (!raw || raw.includes("No such key")) return "";
-  const hex = raw.replace(/^JPEGPhoto:\s*/i, "").replace(/[^0-9a-fA-F]/g, "");
-  if (hex.length < 200) return "";
-  const lower = hex.slice(0, 8).toLowerCase();
-  let mime = "";
-  if (lower.startsWith("ffd8")) mime = "image/jpeg";
-  else if (lower.startsWith("89504e47")) mime = "image/png";
-  else return "";
-  const b64 = Buffer.from(hex, "hex").toString("base64");
-  const dataUrl = `data:${mime};base64,${b64}`;
-  return dataUrl.length <= 180_000 ? dataUrl : "";
+function deriveInitialsFromEmail(email) {
+  const local = String(email || "").split("@")[0] || "";
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  const letters = local.replace(/[^a-zA-Z0-9]/g, "");
+  return (letters.slice(0, 2) || "AG").toUpperCase();
 }
 
 export async function refreshSystemIdentityAsync(dataDir, force = false) {
@@ -154,60 +138,59 @@ export async function refreshSystemIdentityAsync(dataDir, force = false) {
   if (identityInFlight) return identityInFlight;
 
   identityInFlight = (async () => {
-    const osUser = getOsUsername();
-    const gitBin = fs.existsSync("/usr/bin/git") ? "/usr/bin/git" : "git";
-    const [fullName, macPhotoDataUrl, gitName, gitEmail] = await Promise.all([
-      process.platform === "darwin" ? runExecFileAsync("/usr/bin/id", ["-F"]) : Promise.resolve(""),
-      readMacCustomAvatarAsync(osUser),
-      runExecFileAsync(gitBin, ["config", "--global", "user.name"]),
-      runExecFileAsync(gitBin, ["config", "--global", "user.email"]),
-    ]);
+    const agyBin = findAgyBinary();
+    // Official documented CLI command: `agy login --status`
+    // Prints: "Signed in as <email> (Google OAuth)."
+    const rawStatus = await runExecFileAsync(agyBin, ["login", "--status"], { timeout: 5000 });
+    const match = rawStatus.match(/Signed in as\s+([^\s()]+)(?:\s*\(([^)]+)\))?/i);
 
     const candidates = [];
-    const osDisplay = fullName || osUser;
-    candidates.push({
-      label: "本机系统账号",
-      displayName: osDisplay,
-      handle: `@${osUser}`,
-      initials: deriveInitials(osDisplay, osUser),
-      avatarColor: "#EAB81A",
-      avatarDataUrl: macPhotoDataUrl,
-    });
+    let authMethod = "";
+    let defaultProfile;
 
-    if (gitName || gitEmail) {
-      const emailPrefix = gitEmail.includes("@") ? gitEmail.split("@")[0] : "";
-      const gDisplay = gitName || emailPrefix || osUser;
-      const gHandle = gitEmail || `@${gDisplay}`;
-      if (!candidates.some((c) => c.displayName === gDisplay && c.handle === gHandle)) {
-        candidates.push({
-          label: "Git 全局账号",
-          displayName: gDisplay,
-          handle: gHandle,
-          initials: deriveInitials(gDisplay, osUser),
-          avatarColor: "#1D88E5",
-          avatarDataUrl: "",
-        });
-      }
-    }
-
-    const primary = candidates[0];
-    const resolved = {
-      at: Date.now(),
-      defaultProfile: {
-        displayName: primary.displayName,
-        handle: primary.handle,
-        initials: primary.initials,
-        avatarColor: primary.avatarColor,
-        avatarDataUrl: primary.avatarDataUrl || "",
+    if (match && match[1]) {
+      const email = match[1].trim();
+      authMethod = (match[2] || "Google OAuth").trim();
+      const displayName = email.includes("@") ? email.split("@")[0] : email;
+      const initials = deriveInitialsFromEmail(email);
+      const agyCandidate = {
+        label: "Antigravity Account",
+        sourceType: "antigravity",
+        displayName,
+        handle: email,
+        initials,
+        avatarColor: "#EAB81A",
+        avatarDataUrl: "",
+        authMethod,
+      };
+      candidates.push(agyCandidate);
+      defaultProfile = {
+        displayName,
+        handle: email,
+        initials,
+        avatarColor: "#EAB81A",
+        avatarDataUrl: "",
         isPrivate: true,
         source: "auto",
+        authMethod,
         showcase: [],
-      },
+      };
+    } else {
+      const fallback = buildFallbackIdentity();
+      defaultProfile = fallback.defaultProfile;
+    }
+
+    const resolved = {
+      at: Date.now(),
+      defaultProfile,
       candidates,
     };
     memoryIdentity = resolved;
     if (dataDir) {
-      await writeJsonAtomicAsync(path.join(dataDir, "identity-cache-v1.json"), resolved);
+      await writeJsonAtomicAsync(path.join(dataDir, "identity-cache-v2.json"), resolved);
+      if (memorySnapshot?.data) {
+        memorySnapshot.data.profile = loadProfile(dataDir);
+      }
     }
     return resolved;
   })().finally(() => {
@@ -225,7 +208,7 @@ export function getSystemIdentityFast(dataDir) {
     return memoryIdentity;
   }
   if (dataDir) {
-    const disk = readJsonSyncSafe(path.join(dataDir, "identity-cache-v1.json"));
+    const disk = readJsonSyncSafe(path.join(dataDir, "identity-cache-v2.json"));
     if (disk && disk.defaultProfile && Array.isArray(disk.candidates)) {
       memoryIdentity = disk;
       if (!disk.at || Date.now() - disk.at > IDENTITY_TTL_MS) {
@@ -249,11 +232,16 @@ export function getUiPrefs(dataDir) {
         theme: disk.theme === "dark" || disk.theme === "light" ? disk.theme : "",
         timeZone: typeof disk.timeZone === "string" ? disk.timeZone : "",
         lang: typeof disk.lang === "string" ? disk.lang : "",
+        planId: typeof disk.planId === "string" ? disk.planId : "",
+        customPlanUsd:
+          typeof disk.customPlanUsd === "number" && Number.isFinite(disk.customPlanUsd)
+            ? disk.customPlanUsd
+            : null,
       };
       return memoryUiPrefs;
     }
   }
-  memoryUiPrefs = { theme: "", timeZone: "", lang: "" };
+  memoryUiPrefs = { theme: "", timeZone: "", lang: "", planId: "", customPlanUsd: null };
   return memoryUiPrefs;
 }
 
@@ -272,6 +260,17 @@ export function saveUiPrefs(dataDir, patch = {}) {
   if (typeof patch.lang === "string" && patch.lang && patch.lang !== cur.lang) {
     next.lang = patch.lang;
     changed = true;
+  }
+  if (typeof patch.planId === "string" && patch.planId && patch.planId !== cur.planId) {
+    next.planId = patch.planId;
+    changed = true;
+  }
+  if (patch.customPlanUsd !== undefined) {
+    const num = Number(patch.customPlanUsd);
+    if (Number.isFinite(num) && num >= 0 && num <= 100000 && num !== cur.customPlanUsd) {
+      next.customPlanUsd = num;
+      changed = true;
+    }
   }
   if (changed) {
     memoryUiPrefs = next;
@@ -313,7 +312,7 @@ function patchMemorySnapshotProfile(dataDir, profile) {
   if (memorySnapshot?.data) {
     memorySnapshot.data.profile = profile;
     if (dataDir) {
-      void writeJsonAtomicAsync(path.join(dataDir, "dashboard-snapshot-v3.json"), memorySnapshot);
+      void writeJsonAtomicAsync(path.join(dataDir, "dashboard-snapshot-v4.json"), memorySnapshot);
     }
   }
 }
@@ -521,7 +520,7 @@ export async function refreshLiveQuotaAsync(dataDir) {
             void writeJsonAtomicAsync(path.join(dataDir, "quota-cache-v1.json"), memoryQuota);
             if (memorySnapshot?.data) {
               memorySnapshot.data.quota = result;
-              void writeJsonAtomicAsync(path.join(dataDir, "dashboard-snapshot-v3.json"), memorySnapshot);
+              void writeJsonAtomicAsync(path.join(dataDir, "dashboard-snapshot-v4.json"), memorySnapshot);
             }
           }
           resolve(result);
@@ -923,6 +922,14 @@ function aggregateFromEntries({ entries, parsedCount, dataDir, year, timeZone, m
   const modelAgg = new Map();
   const yearSet = new Set([currentLocalYear]);
   const convSummaries = [];
+  const last30Cutoff = addDaysYmd(todayLocal, -29);
+  const thisMonthPrefix = todayLocal.slice(0, 7);
+
+  let totalUsd = 0;
+  let last30dUsd = 0;
+  let thisMonthUsd = 0;
+  let cacheSavedUsd = 0;
+  let unlabeledUsd = 0;
 
   for (const entry of entries) {
     let convInp = 0;
@@ -944,15 +951,22 @@ function aggregateFromEntries({ entries, parsedCount, dataDir, year, timeZone, m
         primaryModel = m;
       }
 
+      const mCost = calcCostUsd(inp, cache, out, m);
+      const mSaved = calcCacheSavingsUsd(cache, m);
+      totalUsd += mCost;
+      cacheSavedUsd += mSaved;
+      if (!m || m === "unknown") unlabeledUsd += mCost;
+
       let ma = modelAgg.get(m);
       if (!ma) {
-        ma = { inp: 0, cache: 0, out: 0, calls: 0 };
+        ma = { inp: 0, cache: 0, out: 0, calls: 0, usd: 0 };
         modelAgg.set(m, ma);
       }
       ma.inp += inp;
       ma.cache += cache;
       ma.out += out;
       ma.calls += calls;
+      ma.usd += mCost;
     }
 
     if (convCalls > 0) {
@@ -972,6 +986,16 @@ function aggregateFromEntries({ entries, parsedCount, dataDir, year, timeZone, m
       longestTaskDate = convDate;
     }
 
+    // Approximate per-hour USD using the conversation's primary model rate (for accurate 30d/month totals)
+    const convPrimaryCostRatio =
+      convInp + convCache + convOut > 0
+        ? Object.entries(entry.models || {}).reduce(
+            (sum, [m, [inp, cache, out]]) => sum + calcCostUsd(inp, cache, out, m),
+            0
+          )
+        : 0;
+    const convPrimaryAllTok = convInp + convCache + convOut;
+
     for (const [hourKey, arr] of Object.entries(entry.hourlyUtc || {})) {
       const localDate = toLocalDateFromUtcHour(hourKey);
       const yNum = Number(localDate.slice(0, 4));
@@ -985,6 +1009,13 @@ function aggregateFromEntries({ entries, parsedCount, dataDir, year, timeZone, m
       dAgg.cache += arr[1];
       dAgg.out += arr[2];
       dAgg.calls += arr[3];
+
+      const hCost =
+        convPrimaryAllTok > 0
+          ? calcCostUsd(arr[0], arr[1], arr[2], primaryModel)
+          : convPrimaryCostRatio;
+      if (localDate >= last30Cutoff) last30dUsd += hCost;
+      if (localDate.startsWith(thisMonthPrefix)) thisMonthUsd += hCost;
     }
 
     if (convCalls > 0) {
@@ -1111,6 +1142,7 @@ function aggregateFromEntries({ entries, parsedCount, dataDir, year, timeZone, m
       const totalIn = m.inp + m.cache;
       const cacheHitPct = totalIn > 0 ? Math.round((m.cache / totalIn) * 1000) / 10 : 0;
       const sharePct = totalTokens > 0 ? Math.round((val / totalTokens) * 1000) / 10 : 0;
+      const rate = getModelRate(id);
       return {
         id,
         name: formatModelName(id),
@@ -1119,6 +1151,8 @@ function aggregateFromEntries({ entries, parsedCount, dataDir, year, timeZone, m
         calls: m.calls,
         sharePct,
         cacheHitPct,
+        usd: Math.round(m.usd * 100) / 100,
+        rate: [rate.in, rate.cache, rate.out],
       };
     })
     .filter((m) => m.tokens > 0 || m.calls > 0)
@@ -1175,6 +1209,11 @@ function aggregateFromEntries({ entries, parsedCount, dataDir, year, timeZone, m
       longestTaskDate,
       longestStreakDays,
       currentStreakDays,
+      totalUsd: Math.round(totalUsd * 100) / 100,
+      last30dUsd: Math.round(last30dUsd * 100) / 100,
+      thisMonthUsd: Math.round(thisMonthUsd * 100) / 100,
+      cacheSavedUsd: Math.round(cacheSavedUsd * 100) / 100,
+      unlabeledUsd: Math.round(unlabeledUsd * 100) / 100,
     },
     activity: {
       numWeeks,
@@ -1191,14 +1230,24 @@ function aggregateFromEntries({ entries, parsedCount, dataDir, year, timeZone, m
 }
 
 export function getSnapshotFast(dataDir) {
-  if (memorySnapshot?.data?.activity?.days && Array.isArray(memorySnapshot.data.activity.days[0])) {
+  if (
+    memorySnapshot?.data?.activity?.days &&
+    Array.isArray(memorySnapshot.data.activity.days[0]) &&
+    memorySnapshot.data.kpis?.totalUsd !== undefined
+  ) {
     memorySnapshot.data.profile = loadProfile(dataDir);
     if (memoryQuota?.data) memorySnapshot.data.quota = memoryQuota.data;
     return memorySnapshot;
   }
   if (dataDir) {
-    const disk = readJsonSyncSafe(path.join(dataDir, "dashboard-snapshot-v3.json"));
-    if (disk && disk.data && disk.data.kpis && Array.isArray(disk.data.activity?.days?.[0])) {
+    const disk = readJsonSyncSafe(path.join(dataDir, "dashboard-snapshot-v4.json"));
+    if (
+      disk &&
+      disk.data &&
+      disk.data.kpis &&
+      disk.data.kpis.totalUsd !== undefined &&
+      Array.isArray(disk.data.activity?.days?.[0])
+    ) {
       memorySnapshot = disk;
       memorySnapshot.data.profile = loadProfile(dataDir);
       const q = getCachedQuota(dataDir);
@@ -1237,7 +1286,7 @@ export async function refreshDashboardAsync({
     if (metric === "total" && (!year || year === Number(data.meta.todayLocal.slice(0, 4)))) {
       memorySnapshot = { at: Date.now(), data };
       if (dataDir) {
-        void writeJsonAtomicAsync(path.join(dataDir, "dashboard-snapshot-v3.json"), memorySnapshot);
+        void writeJsonAtomicAsync(path.join(dataDir, "dashboard-snapshot-v4.json"), memorySnapshot);
       }
     }
     return data;

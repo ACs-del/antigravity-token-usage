@@ -17,7 +17,8 @@
 - **53-Week Circular Dot Heatmap** — Interactive **Daily** dot matrix (`1月`–`12月`), **Weekly** column bars, and **Cumulative** area curve, with metric switching (`Total w/ Cache` / `Uncached Input + Output` / `Output Only`).
 - **Live Account Quota Sync** — Asynchronously reads your signed-in Antigravity quota via `agy usage --json` (cached 15 min, non-blocking) and renders a compact single-row live bar (`Gemini` & `Claude/GPT` 5h / weekly remaining `%` with reset countdown tooltips).
 - **Model Breakdown & Top Conversations** — Expanded by default so you immediately see per-model share, call counts, cache hit rates, and your Top 10 highest-token conversations.
-- **Real Avatar Photo & Identity Presets** — Automatically detects your OS full name / username and Git global identity (never hardcoded). Supports uploading an image avatar or pasting (`⌘V`) directly into the Edit dialog, persisted locally as a compressed `192×192` circular avatar.
+- **Official API Pricing → USD Valuation & Plan Verdict** — Calculates exact API-equivalent USD value across **all-time**, **last 30 days**, and **prompt-cache savings** using official Dec 2026 per-1M rates (Gemini 4 Carbon `$4/$0.20/$20`, Neon `$3/$0.15/$15`, Hydrogen & Helium `$1.50/$0.075/$7.50`, Claude Opus 5.5 `$4/$0.20/$20`, Claude Sonnet 5.5 `$2/$0.10/$10`). Includes a custom subscription plan selector (**Free `$0`**, **Google AI Plus `$4.99`**, **Google AI Pro `$19.99`**, **Google AI Ultra 5x `$99.99`**, **Ultra 20x `$199.99`**, or **Custom**) with ROI multiple and savings verdict.
+- **Antigravity Account Sync (`agy login --status`)** — Reads your signed-in Antigravity Google OAuth account email automatically via the official CLI command `agy login --status` (no longer falls back to your local OS username or Git config). Supports uploading an image avatar or pasting (`⌘V`) directly into the Edit dialog, persisted locally as a compressed `192×192` circular avatar.
 - **Featured Showcase & Search** — Recreates the Codex empty-state showcase card with modal site creation/removal (`app.openLink` external launch), plus instant search across models and recent/top conversations.
 - **HD PNG Share Cards** — Generates a crisp `1400×820` Retina PNG card (avatar + 5 KPIs + 53-week dot matrix) and one-click text report copy.
 - **Fast Snapshot + Zero-Blank-Screen Loading** — Pre-injects saved `data-theme` and compact tuple snapshots (`~26 KB`) directly into `resources/read`, splits the fast synchronous UI (`~42 KB`) from the deferred MCP bridge (`~159 KB` after stripping unused `zod/v3` compat & 40+ locales), and ships a high-contrast shimmer skeleton + animated top progress bar.
@@ -54,7 +55,7 @@ Then refresh or restart **Antigravity App**, and open **Token 用量** from:
 ## Privacy & Data Sources / 隐私与数据说明
 
 - **100% Local**: Reads only your local Antigravity conversation logs under `~/.gemini/*/brain/**/.system_generated/logs/transcript.jsonl` and stores caches/profile preferences under Antigravity's per-plugin `${PLUGIN_DATA}` directory. No telemetry, no analytics, and no external network requests inside the UI (default strict CSP `default-src 'none'`, zero CDN assets).
-- **Host Isolation Respect**: Because Antigravity isolates plugin sandboxes from your Google OAuth profile, display name/handle defaults to your local OS identity (`id -F` / `os.userInfo()`) with optional Git global preset and manual avatar upload/paste.
+- **Host Isolation Respect**: Account email is synced from the official `agy login --status` CLI command (Google OAuth). Because `agy` exposes the email only and not the Google profile photo URL, you can optionally upload or paste (`⌘V`) your avatar image locally.
 
 ---
 

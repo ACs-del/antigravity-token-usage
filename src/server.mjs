@@ -81,6 +81,8 @@ function renderHtmlWithSnapshot(dataDir) {
   let html = readTemplateCached();
   const prefs = getUiPrefs(dataDir);
   const lang = prefs.lang || "en";
+  const planId = prefs.planId || "pro";
+  const customPlanUsd = typeof prefs.customPlanUsd === "number" ? prefs.customPlanUsd : null;
   html = html.replace(
     '<html lang="en">',
     () =>
@@ -89,9 +91,10 @@ function renderHtmlWithSnapshot(dataDir) {
         : `<html lang="${lang}">`
   );
   const snap = getSnapshotFast(dataDir);
+  const prefsScript = `window.__INITIAL_LANG__=${safeInlineJson(lang)};window.__INITIAL_PLAN__=${safeInlineJson({ planId, customPlanUsd })};`;
   const initialScript = snap?.data
-    ? `window.__INITIAL_LANG__=${safeInlineJson(lang)};window.__INITIAL_DATA__=${safeInlineJson(snap.data)};`
-    : `window.__INITIAL_LANG__=${safeInlineJson(lang)};window.__INITIAL_DATA__=null;`;
+    ? `${prefsScript}window.__INITIAL_DATA__=${safeInlineJson(snap.data)};`
+    : `${prefsScript}window.__INITIAL_DATA__=null;`;
   html = html.replace("/*__INITIAL_DATA_SCRIPT__*/", () => initialScript);
 
   // Trigger non-blocking background refresh only if snapshot is missing or >30s old
@@ -111,9 +114,14 @@ function buildTextSummary(data) {
     if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, "")}K`;
     return v.toLocaleString("en-US");
   };
+  const usdLine =
+    typeof kpis.totalUsd === "number"
+      ? `- API Equivalent (Official Rates): $${kpis.totalUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} all-time / $${(kpis.last30dUsd || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} last 30d (cache saved $${(kpis.cacheSavedUsd || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
+      : "";
   const lines = [
     `Antigravity Token Usage Summary (${meta.year}, ${meta.timeZone}):`,
     `- Total Tokens: ${fmtEn(kpis.totalTokens)} (${kpis.totalTokens.toLocaleString("en-US")}; In ${fmtEn(kpis.totalInputTokens)} / Cache Read ${fmtEn(kpis.totalCacheReadTokens)} / Out ${fmtEn(kpis.totalOutputTokens)})`,
+    ...(usdLine ? [usdLine] : []),
     `- Peak Day: ${fmtEn(kpis.peakDayTokens)}${kpis.peakDayDate ? ` (${kpis.peakDayDate})` : ""}`,
     `- Longest Task: ${Math.floor((kpis.longestTaskSec || 0) / 3600)}h ${Math.floor(((kpis.longestTaskSec || 0) % 3600) / 60)}m${kpis.longestTaskTitle ? ` (${kpis.longestTaskTitle})` : ""}`,
     `- Streaks: Longest ${kpis.longestStreakDays} days | Current ${kpis.currentStreakDays} days`,
@@ -130,7 +138,7 @@ const dataDir = parseDataDir(process.argv.slice(2));
 const server = new Server(
   {
     name: "antigravity-token-usage",
-    version: "1.2.0",
+    version: "1.3.0",
   },
   {
     capabilities: {
@@ -222,6 +230,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             timeZone: { type: "string" },
             theme: { type: "string", enum: ["light", "dark"] },
             lang: { type: "string", enum: ["en", "zh-CN", "zh-TW", "ja", "ko", "es"] },
+            planId: { type: "string", enum: ["free", "plus", "pro", "ultra5", "ultra20", "custom"] },
+            customPlanUsd: { type: "number" },
             metric: { type: "string", enum: ["total", "uncached", "output"] },
             forceRefresh: { type: "boolean" },
             revalidate: { type: "boolean" },
@@ -323,11 +333,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 
   if (name === "app_get_stats") {
-    if (args.theme || args.timeZone || args.lang) {
+    if (args.theme || args.timeZone || args.lang || args.planId || args.customPlanUsd !== undefined) {
       saveUiPrefs(dataDir, {
         theme: args.theme === "dark" || args.theme === "light" ? args.theme : undefined,
         timeZone: typeof args.timeZone === "string" ? args.timeZone : undefined,
         lang: typeof args.lang === "string" ? args.lang : undefined,
+        planId: typeof args.planId === "string" ? args.planId : undefined,
+        customPlanUsd: args.customPlanUsd,
       });
     }
     const opts = {

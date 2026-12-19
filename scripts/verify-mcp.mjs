@@ -53,12 +53,15 @@ try {
 
   const call1 = await client.callTool({
     name: "app_get_stats",
-    arguments: { revalidate: true, theme: "dark", timeZone: "UTC", lang: "en" },
+    arguments: { revalidate: true, theme: "dark", timeZone: "UTC", lang: "en", planId: "pro" },
   });
   const sc = call1.structuredContent;
   assert.ok(sc?.kpis && typeof sc.kpis.totalTokens === "number", "Must return structuredContent.kpis");
+  assert.ok(typeof sc.kpis.totalUsd === "number" && sc.kpis.totalUsd >= 0, "Must compute totalUsd");
+  assert.ok(typeof sc.kpis.last30dUsd === "number" && sc.kpis.last30dUsd >= 0, "Must compute last30dUsd");
+  assert.ok(typeof sc.kpis.cacheSavedUsd === "number" && sc.kpis.cacheSavedUsd >= 0, "Must compute cacheSavedUsd");
   assert.ok(typeof sc.profile?.displayName === "string" && sc.profile.displayName.length > 0);
-  assert.ok(Array.isArray(sc.profile?.candidates) && sc.profile.candidates.length >= 1);
+  assert.ok(typeof sc.profile?.handle === "string" && sc.profile.handle.length > 0);
 
   const tWarmTool = performance.now();
   const call2 = await client.callTool({ name: "open_token_usage", arguments: {} });
@@ -72,14 +75,16 @@ try {
   assert.ok(item.text.includes('data-theme="dark"'));
   assert.ok(item.text.includes('<html lang="en"'), "Default HTML lang must be English");
   assert.ok(item.text.includes('window.__INITIAL_LANG__="en"'));
+  assert.ok(item.text.includes('window.__INITIAL_PLAN__='), "Must pre-inject initial plan");
   assert.ok(!/<script[^>]+src=/i.test(item.text) && !/<link[^>]+href=/i.test(item.text));
 
-  // Verify language preference persistence (zh-CN -> en)
-  await client.callTool({ name: "app_get_stats", arguments: { lang: "zh-CN", revalidate: false } });
+  // Verify language & plan preference persistence
+  await client.callTool({ name: "app_get_stats", arguments: { lang: "zh-CN", planId: "ultra5", revalidate: false } });
   const resZh = await client.readResource({ uri: "ui://antigravity-token-usage/app.html" });
   assert.ok(resZh.contents[0].text.includes('window.__INITIAL_LANG__="zh-CN"'), "Selected language must persist in resources/read");
+  assert.ok(resZh.contents[0].text.includes('"planId":"ultra5"'), "Selected plan must persist in resources/read");
   assert.ok(resZh.contents[0].text.includes('<html lang="zh-CN"'));
-  await client.callTool({ name: "app_get_stats", arguments: { lang: "en", revalidate: false } });
+  await client.callTool({ name: "app_get_stats", arguments: { lang: "en", planId: "pro", revalidate: false } });
 
   const tinyPng =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -104,6 +109,11 @@ try {
         status: "PASSED",
         warmToolMs,
         totalConversations: sc.kpis.totalConversations,
+        totalUsd: sc.kpis.totalUsd,
+        last30dUsd: sc.kpis.last30dUsd,
+        cacheSavedUsd: sc.kpis.cacheSavedUsd,
+        detectedAccount: sc.profile.handle,
+        authMethod: sc.profile.authMethod,
         payloadBytes: Buffer.byteLength(JSON.stringify(call2), "utf8"),
         htmlBytes: Buffer.byteLength(item.text, "utf8"),
       },
